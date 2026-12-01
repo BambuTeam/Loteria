@@ -27,29 +27,55 @@ export function QrGateScreen({ brand, reason }: QrGateScreenProps) {
 
   return (
     <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
       <div className="flex flex-1 items-center justify-center px-4 py-10">
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24 }}
-          className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card"
+          className="relative w-full max-w-md overflow-hidden rounded-3xl border border-[#D4AF37]/35 bg-white p-8 text-center shadow-card"
         >
-          <div className="flex items-center justify-center gap-3.5">
+          <motion.div
+            aria-hidden="true"
+            animate={{ rotate: [-1.5, 1.5, -1.5] }}
+            transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+            style={{ transformOrigin: "top center" }}
+            className="pointer-events-none absolute top-0 right-3 select-none"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brand.christmasOrnaments}
+              alt=""
+              draggable={false}
+              className="h-16 w-auto object-contain sm:h-20"
+            />
+          </motion.div>
+
+          <div className="flex items-center justify-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-9 w-auto object-contain"
+              className="h-8 w-auto object-contain"
             />
-            <div className="h-7 w-px bg-slate-200" />
+            <div className="h-6 w-px bg-slate-200" />
             <Image
               src={brand.anniversarySeal}
               alt="50+ años"
-              width={40}
-              height={40}
-              className="h-9 w-9 object-contain"
+              width={36}
+              height={36}
+              className="h-8 w-8 object-contain"
+            />
+          </div>
+
+          <div className="mt-3 flex justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brand.christmasTitle}
+              alt="Convivio Navideño"
+              draggable={false}
+              className="h-9 w-auto object-contain"
             />
           </div>
 

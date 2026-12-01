@@ -229,10 +229,14 @@ export const STATIC_BRAND_ASSETS: BrandAssets = {
   whiteLogo: "/BRAND/tritech_logo.png",
   isotipo: "/BRAND/isotipotritech.png",
   anniversarySeal: "/BRAND/Isotipo50.png",
+  christmasTitle: "/BRAND/txtnavideno.png",
+  christmasOrnaments: "/BRAND/esferas.png",
   files: [
+    { name: "esferas.png", src: "/BRAND/esferas.png" },
     { name: "Isotipo50.png", src: "/BRAND/Isotipo50.png" },
     { name: "isotipotritech.png", src: "/BRAND/isotipotritech.png" },
     { name: "l_oficial.svg", src: "/BRAND/l_oficial.svg" },
     { name: "tritech_logo.png", src: "/BRAND/tritech_logo.png" },
+    { name: "txtnavideno.png", src: "/BRAND/txtnavideno.png" },
   ],
 };

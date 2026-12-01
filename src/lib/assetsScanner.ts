@@ -222,6 +222,14 @@ export function scanLocalAssets(): AssetsCatalogPayload {
             /isotipo50/i,
             STATIC_BRAND_ASSETS.anniversarySeal
           ),
+          christmasTitle: findBrand(
+            /txtnavide/i,
+            STATIC_BRAND_ASSETS.christmasTitle
+          ),
+          christmasOrnaments: findBrand(
+            /esferas/i,
+            STATIC_BRAND_ASSETS.christmasOrnaments
+          ),
           files: mappedBrand,
         }
       : STATIC_BRAND_ASSETS;

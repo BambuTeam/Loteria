@@ -173,15 +173,15 @@ export function PlayerBoard({
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F8FAFC] select-none">
-      {/* Subtle Top Corporate Accent */}
-      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      {/* Subtle Top Corporate + Warm Gold Festive Accent */}
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
       {/* Minimalist Editorial Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto max-w-md px-4 py-3">
           {/* Row 1: Logos + Carton ID + Connection */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
@@ -195,6 +195,9 @@ export function PlayerBoard({
                 height={24}
                 className="h-6 w-6 object-contain"
               />
+              <span className="rounded border border-red-200/80 bg-red-50/70 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#C8102E]">
+                FUCHS
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -338,111 +341,150 @@ export function PlayerBoard({
           </div>
         )}
 
-        {/* Clean 3x3 Board — Zero spoiler cues on uncalled/called tiles */}
-        <div
-          role="grid"
-          aria-label={`Cartón ${formatCardNumber(session.cartonNumber)}`}
-          className="grid grid-cols-3 gap-2.5 sm:gap-3"
-        >
-          {session.grid.map((gridCard, idx) => {
-            const card = cardMap.get(gridCard.id) ?? gridCard;
-            const isMarked = markedSet.has(card.id);
-            const isWinningCell = readiness.highlightedIndices.has(idx);
-            const isShaking = shakingCardId === card.id;
+        {/* Clean 3x3 Board Frame with Subtle Warm Gold Accent + Festive Corner Detail */}
+        <div className="relative overflow-hidden rounded-[1.75rem] border border-[#D4AF37]/55 bg-white p-2.5 pt-2 shadow-[0_10px_28px_-14px_rgba(212,175,55,0.28)] sm:p-3 sm:pt-2.5">
+          {/* Hanging ornaments anchored to the top frame margin — zero overlap with cells */}
+          <motion.div
+            aria-hidden="true"
+            animate={{ rotate: [-1.5, 1.5, -1.5] }}
+            transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+            style={{ transformOrigin: "top center" }}
+            className="pointer-events-none absolute top-0 right-2.5 z-10 select-none"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brand.christmasOrnaments}
+              alt=""
+              draggable={false}
+              className="h-11 w-auto object-contain sm:h-12"
+            />
+          </motion.div>
 
-            return (
-              <motion.button
-                key={card.id}
-                type="button"
-                animate={
-                  isShaking
-                    ? { x: [-4, 4, -4, 4, 0] }
-                    : { x: 0 }
-                }
-                transition={
-                  isShaking
-                    ? { duration: 0.32, ease: "easeInOut" }
-                    : { duration: 0.15 }
-                }
-                whileTap={{ scale: 0.96 }}
-                onClick={() => handleTileTap(card.id)}
-                aria-pressed={isMarked}
-                className={cn(
-                  "relative flex aspect-[4/5] w-full flex-col items-center justify-between overflow-hidden rounded-2xl border bg-white p-2 text-center shadow-soft transition-colors focus:outline-none",
-                  isShaking
-                    ? "border-[#D9232E]/70"
-                    : isWinningCell
-                      ? "border-[#1D4ED8] ring-1 ring-[#1D4ED8]/30"
-                      : isMarked
-                        ? "border-[#1D4ED8]/50 bg-slate-50/40"
-                        : "border-slate-200 hover:border-slate-300"
-                )}
-              >
-                <span className="self-start font-mono text-[10px] font-medium tabular-nums text-slate-400">
-                  {String(card.index).padStart(2, "0")}
-                </span>
+          {/* Compact Centered "Convivio Navideño" Emblem */}
+          <div className="mb-2 flex h-8 items-center justify-center px-12">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brand.christmasTitle}
+              alt="Convivio Navideño"
+              draggable={false}
+              className="h-7 w-auto object-contain sm:h-8"
+            />
+          </div>
 
-                <div className="flex flex-1 items-center justify-center px-1">
-                  <CardVisual
-                    card={card}
-                    size="md"
-                    priority
-                    className="h-16 w-16 sm:h-20 sm:w-20"
-                  />
-                </div>
+          <div
+            role="grid"
+            aria-label={`Cartón ${formatCardNumber(session.cartonNumber)}`}
+            className="grid grid-cols-3 gap-2 sm:gap-2.5"
+          >
+            {session.grid.map((gridCard, idx) => {
+              const card = cardMap.get(gridCard.id) ?? gridCard;
+              const isMarked = markedSet.has(card.id);
+              const isWinningCell = readiness.highlightedIndices.has(idx);
+              const isShaking = shakingCardId === card.id;
 
-                <span className="line-clamp-2 w-full px-0.5 text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
-                  {card.nombre}
-                </span>
+              return (
+                <motion.button
+                  key={card.id}
+                  type="button"
+                  animate={
+                    isShaking
+                      ? { x: [-4, 4, -4, 4, 0] }
+                      : { x: 0 }
+                  }
+                  transition={
+                    isShaking
+                      ? { duration: 0.32, ease: "easeInOut" }
+                      : { duration: 0.15 }
+                  }
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => handleTileTap(card.id)}
+                  aria-pressed={isMarked}
+                  className={cn(
+                    "relative flex aspect-[4/5] w-full flex-col items-center justify-between overflow-hidden rounded-2xl border bg-white p-2 text-center shadow-soft transition-colors focus:outline-none",
+                    isShaking
+                      ? "border-[#C8102E]/75"
+                      : isWinningCell
+                        ? "border-[#D4AF37] ring-1 ring-[#D4AF37]/45"
+                        : isMarked
+                          ? "border-[#1D4ED8]/50 bg-slate-50/40"
+                          : "border-slate-200 hover:border-slate-300"
+                  )}
+                >
+                  <span className="self-start font-mono text-[10px] font-medium tabular-nums text-slate-400">
+                    {String(card.index).padStart(2, "0")}
+                  </span>
 
-                {/* Valid Corporate Chip Stamp with Physical Spring Bounce & Confirmation Ring */}
-                <AnimatePresence>
-                  {isMarked && (
-                    <motion.div
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.14 }}
-                      className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/45 backdrop-blur-[1px]"
-                    >
+                  <div className="flex flex-1 items-center justify-center px-1">
+                    <CardVisual
+                      card={card}
+                      size="md"
+                      priority
+                      className="h-16 w-16 sm:h-20 sm:w-20"
+                    />
+                  </div>
+
+                  <span className="line-clamp-2 w-full px-0.5 text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
+                    {card.nombre}
+                  </span>
+
+                  {/* Valid Corporate Chip Stamp with Physical Spring Bounce & Subtle Gold Flash */}
+                  <AnimatePresence>
+                    {isMarked && (
                       <motion.div
-                        initial={{ scale: 0.45, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        exit={{ scale: 0.6, opacity: 0 }}
-                        transition={{
-                          type: "spring",
-                          stiffness: 460,
-                          damping: 24,
-                        }}
-                        className={cn(
-                          "relative flex h-14 w-14 items-center justify-center rounded-full border-2 bg-white p-1.5 shadow-md",
-                          isWinningCell
-                            ? "border-[#D9232E] ring-4 ring-red-500/15"
-                            : "border-[#1D4ED8] ring-4 ring-blue-500/10"
-                        )}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.14 }}
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/45 backdrop-blur-[1px]"
                       >
-                        <Image
-                          src={brand.isotipo}
-                          alt="Marca"
-                          width={46}
-                          height={46}
-                          className="h-full w-full object-contain"
+                        {/* One-shot subtle golden shimmer pulse on tap */}
+                        <motion.span
+                          aria-hidden="true"
+                          initial={{ scale: 0.65, opacity: 0.9 }}
+                          animate={{ scale: 1.5, opacity: 0 }}
+                          transition={{ duration: 0.48, ease: "easeOut" }}
+                          className="absolute h-14 w-14 rounded-full border-2 border-[#D4AF37]"
                         />
-                        <span
+
+                        <motion.div
+                          initial={{ scale: 0.45, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.6, opacity: 0 }}
+                          transition={{
+                            type: "spring",
+                            stiffness: 460,
+                            damping: 24,
+                          }}
                           className={cn(
-                            "absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-white shadow-sm",
-                            isWinningCell ? "bg-[#D9232E]" : "bg-[#1D4ED8]"
+                            "relative flex h-14 w-14 items-center justify-center rounded-full border-2 bg-white p-1.5 shadow-[0_4px_14px_rgba(212,175,55,0.28)]",
+                            isWinningCell
+                              ? "border-[#C8102E] ring-4 ring-[#D4AF37]/25"
+                              : "border-[#1D4ED8] ring-4 ring-[#D4AF37]/20"
                           )}
                         >
-                          <Check className="h-3 w-3 stroke-[3]" />
-                        </span>
+                          <Image
+                            src={brand.isotipo}
+                            alt="Marca"
+                            width={46}
+                            height={46}
+                            className="h-full w-full object-contain"
+                          />
+                          <span
+                            className={cn(
+                              "absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-white shadow-sm",
+                              isWinningCell ? "bg-[#C8102E]" : "bg-[#1D4ED8]"
+                            )}
+                          >
+                            <Check className="h-3 w-3 stroke-[3]" />
+                          </span>
+                        </motion.div>
                       </motion.div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.button>
-            );
-          })}
+                    )}
+                  </AnimatePresence>
+                </motion.button>
+              );
+            })}
+          </div>
         </div>
       </main>
 
@@ -464,7 +506,7 @@ export function PlayerBoard({
               activePendingClaim || isSubmittingClaim
                 ? "cursor-wait bg-[#022C70] text-white"
                 : readiness.isReady
-                  ? "bg-[#D9232E] text-white shadow-card hover:bg-[#B91C1C] active:scale-[0.985]"
+                  ? "bg-[#C8102E] text-white shadow-card ring-1 ring-[#D4AF37]/45 hover:bg-[#A50D26] active:scale-[0.985]"
                   : "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400"
             )}
           >
@@ -528,12 +570,22 @@ export function PlayerBoard({
               exit={{ scale: 0.95, opacity: 0 }}
               transition={{ type: "spring", stiffness: 320, damping: 28 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white text-center shadow-2xl"
+              className="w-full max-w-sm overflow-hidden rounded-3xl border border-[#D4AF37]/60 bg-white text-center shadow-2xl"
             >
-              <div className="h-1 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+              <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
               <div className="p-7">
-                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#022C70] text-white">
-                  <Trophy className="h-8 w-8" />
+                <div className="mb-4 flex justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={brand.christmasTitle}
+                    alt="Convivio Navideño"
+                    draggable={false}
+                    className="h-9 w-auto object-contain"
+                  />
+                </div>
+
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#D4AF37]/50 bg-[#022C70] text-white">
+                  <Trophy className="h-7 w-7 text-[#F3D57C]" />
                 </div>
 
                 <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-emerald-700">

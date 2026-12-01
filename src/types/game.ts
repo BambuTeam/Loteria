@@ -25,6 +25,8 @@ export interface BrandAssets {
   whiteLogo: string;
   isotipo: string;
   anniversarySeal: string;
+  christmasTitle: string;
+  christmasOrnaments: string;
   files: BrandAssetFile[];
 }
 

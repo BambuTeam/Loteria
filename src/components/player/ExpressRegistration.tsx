@@ -77,17 +77,37 @@ export function ExpressRegistration({
 
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-[#F8FAFC] px-4 py-8">
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24 }}
-        className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-card"
-      >
-        <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24 }}
+          className="relative w-full max-w-md overflow-hidden rounded-3xl border border-[#D4AF37]/35 bg-white shadow-card"
+        >
+          <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-        <div className="p-6 sm:p-8">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          {/* Hanging Christmas Ornaments — subtle pendulum sway */}
+          <motion.div
+            aria-hidden="true"
+            animate={{ rotate: [-1.5, 1.5, -1.5] }}
+            transition={{
+              duration: 6,
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
+            style={{ transformOrigin: "top center" }}
+            className="pointer-events-none absolute top-0 right-3 z-10 select-none"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brand.christmasOrnaments}
+              alt=""
+              draggable={false}
+              className="h-20 w-auto object-contain sm:h-24"
+            />
+          </motion.div>
+
+          <div className="relative p-6 sm:p-8">
+            <div className="flex items-center gap-3 pr-20">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
@@ -102,28 +122,43 @@ export function ExpressRegistration({
                 height={34}
                 className="h-8 w-8 object-contain"
               />
-            </div>
-            <ConnectionBadge
-              status={connectionStatus}
-              storageMode={storageMode}
-              compact
-            />
-          </div>
-
-          <div className="mt-6">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-              <span>Ronda {roundNumber}</span>
-              <span>·</span>
-              <span className="font-semibold text-[#022C70]">{modeLabel}</span>
+              <span className="rounded-md border border-red-200/80 bg-red-50/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-[#C8102E]">
+                FUCHS
+              </span>
             </div>
 
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-              Lotería Grupo Tritech · FUCHS
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Ingresa tus datos para recibir tu cartón 3×3.
-            </p>
-          </div>
+            {/* Official "Convivio Navideño" typographic graphic */}
+            <div className="mt-4 pr-14">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brand.christmasTitle}
+                alt="Convivio Navideño"
+                draggable={false}
+                className="h-11 w-auto max-w-[235px] object-contain object-left sm:h-12 sm:max-w-[260px]"
+              />
+            </div>
+
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                  <span>Ronda {roundNumber}</span>
+                  <span>·</span>
+                  <span className="font-semibold text-[#022C70]">{modeLabel}</span>
+                </div>
+                <ConnectionBadge
+                  status={connectionStatus}
+                  storageMode={storageMode}
+                  compact
+                />
+              </div>
+
+              <h1 className="mt-2.5 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                Lotería Grupo Tritech · FUCHS
+              </h1>
+              <p className="mt-1 text-sm text-slate-500">
+                Ingresa tus datos para recibir tu cartón 3×3.
+              </p>
+            </div>
 
           {notice && (
             <div

@@ -230,10 +230,27 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
   if (!meta) {
     return (
-      <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-        <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <main className="relative flex min-h-dvh flex-col overflow-hidden bg-[#F8FAFC]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
+
+        <motion.div
+          aria-hidden="true"
+          animate={{ rotate: [-1.5, 1.5, -1.5] }}
+          transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+          style={{ transformOrigin: "top center" }}
+          className="pointer-events-none absolute top-0 right-6 z-20 select-none"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={initialAssets.brand.christmasOrnaments}
+            alt=""
+            draggable={false}
+            className="h-24 w-auto object-contain xl:h-28"
+          />
+        </motion.div>
+
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="flex items-center gap-5 rounded-3xl border border-slate-200 bg-white px-8 py-5 shadow-soft">
+          <div className="flex items-center gap-5 rounded-3xl border border-[#D4AF37]/40 bg-white px-8 py-5 shadow-soft">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
@@ -247,6 +264,14 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               width={52}
               height={52}
               className="h-12 w-12 object-contain"
+            />
+            <div className="h-10 w-px bg-slate-200" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={initialAssets.brand.christmasTitle}
+              alt="Convivio Navideño"
+              draggable={false}
+              className="h-12 w-auto object-contain"
             />
           </div>
 
@@ -276,29 +301,54 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
-      <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
+
+      {/* Hanging Christmas Ornaments — clean top-right canvas detail */}
+      <motion.div
+        aria-hidden="true"
+        animate={{ rotate: [-1.5, 1.5, -1.5] }}
+        transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+        style={{ transformOrigin: "top center" }}
+        className="pointer-events-none fixed top-0 right-4 z-20 select-none xl:right-6"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={initialAssets.brand.christmasOrnaments}
+          alt=""
+          draggable={false}
+          className="h-20 w-auto object-contain xl:h-24"
+        />
+      </motion.div>
 
       {/* Minimalist 16:9 Header */}
       <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-3.5">
-        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-4 pr-20 xl:pr-24">
+          <div className="flex items-center gap-3.5 xl:gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-10 w-auto object-contain xl:h-11"
+              className="h-9 w-auto object-contain xl:h-11"
             />
-            <div className="h-8 w-px bg-slate-200" />
+            <div className="h-7 w-px bg-slate-200" />
             <Image
               src={initialAssets.brand.anniversarySeal}
               alt="50+ años"
               width={44}
               height={44}
-              className="h-10 w-10 object-contain xl:h-11 xl:w-11"
+              className="h-9 w-9 object-contain xl:h-11 xl:w-11"
             />
-            <span className="hidden rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold tracking-wider text-[#D9232E] sm:inline-flex">
+            <span className="hidden rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold tracking-wider text-[#C8102E] sm:inline-flex">
               FUCHS
             </span>
+            <div className="hidden h-7 w-px bg-[#D4AF37]/45 md:block" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={initialAssets.brand.christmasTitle}
+              alt="Convivio Navideño"
+              draggable={false}
+              className="hidden h-10 w-auto object-contain md:block xl:h-12"
+            />
           </div>
 
           <div
@@ -575,7 +625,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         </button>
       </div>
 
-      {/* Corporate Winner Overlay */}
+      {/* Corporate Festive Winner Overlay */}
       <AnimatePresence>
         {activeCelebration && (
           <motion.div
@@ -590,20 +640,46 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0 }}
               transition={{ type: "spring", stiffness: 320, damping: 28 }}
-              className="w-full max-w-3xl overflow-hidden rounded-[2rem] border border-slate-200 bg-white text-center shadow-2xl"
+              className="relative w-full max-w-3xl overflow-hidden rounded-[2rem] border-2 border-[#D4AF37]/75 bg-white text-center shadow-2xl"
             >
-              <div className="h-2 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+              <div className="h-2.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-              <div className="px-10 py-12">
-                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-[#022C70] text-white">
-                  <Trophy className="h-10 w-10" />
+              <motion.div
+                aria-hidden="true"
+                animate={{ rotate: [-1.5, 1.5, -1.5] }}
+                transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+                style={{ transformOrigin: "top center" }}
+                className="pointer-events-none absolute top-0 right-6 select-none"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={initialAssets.brand.christmasOrnaments}
+                  alt=""
+                  draggable={false}
+                  className="h-24 w-auto object-contain sm:h-28"
+                />
+              </motion.div>
+
+              <div className="px-10 py-11 sm:py-12">
+                <div className="mb-5 flex justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={initialAssets.brand.christmasTitle}
+                    alt="Convivio Navideño"
+                    draggable={false}
+                    className="h-14 w-auto object-contain sm:h-16"
+                  />
                 </div>
 
-                <p className="mt-6 text-sm font-bold uppercase tracking-[0.2em] text-[#D9232E]">
+                <div className="mx-auto flex h-18 w-18 items-center justify-center rounded-3xl border-2 border-[#D4AF37]/70 bg-[#022C70] text-[#F3D57C] shadow-soft">
+                  <Trophy className="h-9 w-9" />
+                </div>
+
+                <p className="mt-5 text-sm font-bold uppercase tracking-[0.22em] text-[#C8102E]">
                   ¡Tenemos Lotería!
                 </p>
 
-                <p className="mt-2 text-xl font-semibold text-[#1D4ED8]">
+                <p className="mt-2 text-xl font-semibold text-[#022C70]">
                   {formatPlaceLabel(activeCelebration.place)} ·{" "}
                   {formatWinModeLabel(activeCelebration.winMode)} · Ronda{" "}
                   {activeCelebration.roundNumber || meta.roundNumber}
@@ -614,10 +690,10 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 </h2>
 
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                  <span className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2 text-lg font-semibold text-slate-700">
+                  <span className="rounded-xl border border-[#D4AF37]/50 bg-amber-50/50 px-4 py-2 text-lg font-semibold text-slate-800">
                     {activeCelebration.department}
                   </span>
-                  <span className="rounded-xl bg-[#022C70] px-4 py-2 font-mono text-lg font-bold tabular-nums text-white">
+                  <span className="rounded-xl border border-[#D4AF37]/60 bg-[#C8102E] px-4 py-2 font-mono text-lg font-bold tabular-nums text-white shadow-soft">
                     Cartón {formatCardNumber(activeCelebration.cartonNumber)}
                   </span>
                 </div>
