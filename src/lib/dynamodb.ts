@@ -1,24 +1,29 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-export const DYNAMODB_TABLE_NAME =
-  process.env.DYNAMODB_TABLE_NAME?.trim() || "TritechLoteria";
+function sanitizeEnv(value: string | undefined): string {
+  return (value ?? "").trim().replace(/^["']|["']$/g, "").trim();
+}
 
 export const AWS_REGION =
-  process.env.APP_AWS_REGION?.trim() ||
-  process.env.AWS_REGION?.trim() ||
+  sanitizeEnv(process.env.APP_AWS_REGION || process.env.AWS_REGION) ||
   "us-east-1";
+
+export const TABLE_NAME =
+  sanitizeEnv(process.env.DYNAMODB_TABLE_NAME) || "TritechLoteria";
+
+export const DYNAMODB_TABLE_NAME = TABLE_NAME;
 
 function getAwsCredentials(): {
   accessKeyId: string;
   secretAccessKey: string;
 } | null {
-  const accessKeyId = (
+  const accessKeyId = sanitizeEnv(
     process.env.APP_AWS_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID
-  )?.trim();
-  const secretAccessKey = (
+  );
+  const secretAccessKey = sanitizeEnv(
     process.env.APP_AWS_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY
-  )?.trim();
+  );
 
   if (accessKeyId && secretAccessKey) {
     return { accessKeyId, secretAccessKey };
@@ -41,12 +46,16 @@ export function getDynamoDocClient(): DynamoDBDocumentClient | null {
   }
 
   if (!globalForDynamo.__tritechDynamoDocClient) {
+    const region =
+      sanitizeEnv(process.env.APP_AWS_REGION || process.env.AWS_REGION) ||
+      "us-east-1";
+    const { accessKeyId, secretAccessKey } = credentials;
+
     const rawClient = new DynamoDBClient({
-      region:
-        process.env.APP_AWS_REGION?.trim() ||
-        process.env.AWS_REGION?.trim() ||
-        "us-east-1",
-      ...(credentials ? { credentials } : {}),
+      region,
+      ...(accessKeyId && secretAccessKey
+        ? { credentials: { accessKeyId, secretAccessKey } }
+        : {}),
     });
 
     globalForDynamo.__tritechDynamoDocClient = DynamoDBDocumentClient.from(

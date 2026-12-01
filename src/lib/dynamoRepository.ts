@@ -1,5 +1,6 @@
 import {
   BatchWriteCommand,
+  type DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
   QueryCommand,
@@ -11,7 +12,11 @@ import {
   fisherYatesShuffle,
   generateCandidateCarton,
 } from "@/lib/cartonGenerator";
-import { DYNAMODB_TABLE_NAME, getDynamoDocClient } from "@/lib/dynamodb";
+import {
+  AWS_REGION,
+  TABLE_NAME,
+  getDynamoDocClient as getRawDynamoDocClient,
+} from "@/lib/dynamodb";
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
 import { generateId, sanitizeName } from "@/lib/utils";
 import type {
@@ -36,8 +41,43 @@ export function sanitizeGameId(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
 }
 
+/**
+ * Wraps DynamoDBDocumentClient so any GetCommand / PutCommand / QueryCommand /
+ * UpdateCommand / BatchWriteCommand that throws ResourceNotFoundException logs
+ * the exact TABLE_NAME and AWS_REGION on the server and surfaces a clear message.
+ */
+function getDynamoDocClient(): DynamoDBDocumentClient | null {
+  const raw = getRawDynamoDocClient();
+  if (!raw) return null;
+
+  return new Proxy(raw, {
+    get(target, prop, receiver) {
+      if (prop === "send") {
+        return async (...args: Parameters<DynamoDBDocumentClient["send"]>) => {
+          try {
+            return await target.send(...args);
+          } catch (err) {
+            const name = (err as { name?: string })?.name;
+            if (name === "ResourceNotFoundException") {
+              console.error(
+                `[DynamoDB ResourceNotFoundException] TABLE_NAME="${TABLE_NAME}" AWS_REGION="${AWS_REGION}"`,
+                err
+              );
+              throw new Error(
+                `Tabla "${TABLE_NAME}" no encontrada en región "${AWS_REGION}" o falta permiso IAM`
+              );
+            }
+            throw err;
+          }
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 export function getStorageMode(): StorageBackendMode {
-  return getDynamoDocClient() ? "dynamodb" : "memory-dev";
+  return getRawDynamoDocClient() ? "dynamodb" : "memory-dev";
 }
 
 // ============================================================================
@@ -99,7 +139,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
     do {
       const res = await doc.send(
         new QueryCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           KeyConditionExpression: "PK = :pk",
           ExpressionAttributeValues: { ":pk": pk },
           ExclusiveStartKey: lastKey,
@@ -208,7 +248,7 @@ export async function createOrResetGame(params: {
   if (doc) {
     const existing = await doc.send(
       new GetCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
       })
     );
@@ -249,7 +289,7 @@ export async function createOrResetGame(params: {
     do {
       const res = await doc.send(
         new QueryCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           KeyConditionExpression: "PK = :pk",
           ExpressionAttributeValues: { ":pk": pk },
           ExclusiveStartKey: lastKey,
@@ -268,7 +308,7 @@ export async function createOrResetGame(params: {
         playerItems.map((p) =>
           doc.send(
             new UpdateCommand({
-              TableName: DYNAMODB_TABLE_NAME,
+              TableName: TABLE_NAME,
               Key: { PK: pk, SK: p.SK },
               UpdateExpression:
                 "SET markedIds = :empty, hasClaimedLoteria = :f, claimStatus = :none, claimValid = :nullVal, claimReason = :emptyStr, claimedAt = :nullVal, resolvedAt = :nullVal, winnerPlace = :nullVal, updatedAt = :now",
@@ -292,7 +332,7 @@ export async function createOrResetGame(params: {
         await doc.send(
           new BatchWriteCommand({
             RequestItems: {
-              [DYNAMODB_TABLE_NAME]: chunk.map((item) => ({
+              [TABLE_NAME]: chunk.map((item) => ({
                 DeleteRequest: {
                   Key: { PK: item.PK, SK: item.SK },
                 },
@@ -305,7 +345,7 @@ export async function createOrResetGame(params: {
 
     await doc.send(
       new PutCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Item: newMeta,
       })
     );
@@ -354,7 +394,7 @@ export async function setGameWinMode(
   if (doc) {
     await doc.send(
       new UpdateCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
         UpdateExpression: "SET winMode = :mode, updatedAt = :now",
         ConditionExpression: "attribute_exists(PK)",
@@ -396,7 +436,7 @@ export async function drawNextGameCard(gameId: string): Promise<{
   if (doc) {
     const res = await doc.send(
       new GetCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
       })
     );
@@ -423,7 +463,7 @@ export async function drawNextGameCard(gameId: string): Promise<{
   if (doc) {
     await doc.send(
       new UpdateCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
         UpdateExpression:
           "SET remainingDeck = :rem, calledCards = :called, currentCardId = :curr, #st = :status, updatedAt = :now",
@@ -485,7 +525,7 @@ export async function joinGameWithUniqueCarton(params: {
   if (doc) {
     const res = await doc.send(
       new GetCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
       })
     );
@@ -525,7 +565,7 @@ export async function joinGameWithUniqueCarton(params: {
       try {
         await doc.send(
           new PutCommand({
-            TableName: DYNAMODB_TABLE_NAME,
+            TableName: TABLE_NAME,
             Item: sigItem,
             ConditionExpression: "attribute_not_exists(PK)",
           })
@@ -563,7 +603,7 @@ export async function joinGameWithUniqueCarton(params: {
   if (doc) {
     const counterRes = await doc.send(
       new UpdateCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: "METADATA" },
         UpdateExpression: "ADD nextCartonNumber :one SET updatedAt = :now",
         ExpressionAttributeValues: {
@@ -613,7 +653,7 @@ export async function joinGameWithUniqueCarton(params: {
   if (doc) {
     await doc.send(
       new PutCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Item: playerItem,
       })
     );
@@ -647,7 +687,7 @@ export async function updatePlayerMarks(params: {
   if (doc) {
     await doc.send(
       new UpdateCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: sk },
         UpdateExpression: "SET markedIds = :marks, updatedAt = :now",
         ConditionExpression: "attribute_exists(PK)",
@@ -699,13 +739,13 @@ export async function submitAndValidateClaim(params: {
     const [metaRes, playerRes] = await Promise.all([
       doc.send(
         new GetCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           Key: { PK: pk, SK: "METADATA" },
         })
       ),
       doc.send(
         new GetCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           Key: { PK: pk, SK: sk },
         })
       ),
@@ -782,7 +822,7 @@ export async function submitAndValidateClaim(params: {
   if (doc) {
     await doc.send(
       new UpdateCommand({
-        TableName: DYNAMODB_TABLE_NAME,
+        TableName: TABLE_NAME,
         Key: { PK: pk, SK: sk },
         UpdateExpression:
           "SET markedIds = :marks, hasClaimedLoteria = :t, claimStatus = :pending, claimValid = :valid, claimReason = :reason, claimedAt = :now, updatedAt = :now",
@@ -831,13 +871,13 @@ export async function resolvePlayerClaim(params: {
     const [metaRes, playerRes] = await Promise.all([
       doc.send(
         new GetCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           Key: { PK: pk, SK: "METADATA" },
         })
       ),
       doc.send(
         new GetCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           Key: { PK: pk, SK: sk },
         })
       ),
@@ -874,7 +914,7 @@ export async function resolvePlayerClaim(params: {
       await Promise.all([
         doc.send(
           new UpdateCommand({
-            TableName: DYNAMODB_TABLE_NAME,
+            TableName: TABLE_NAME,
             Key: { PK: pk, SK: "METADATA" },
             UpdateExpression: "SET winners = :w, updatedAt = :now",
             ExpressionAttributeValues: {
@@ -885,7 +925,7 @@ export async function resolvePlayerClaim(params: {
         ),
         doc.send(
           new UpdateCommand({
-            TableName: DYNAMODB_TABLE_NAME,
+            TableName: TABLE_NAME,
             Key: { PK: pk, SK: sk },
             UpdateExpression:
               "SET claimStatus = :approved, winnerPlace = :place, resolvedAt = :now, updatedAt = :now",
@@ -916,7 +956,7 @@ export async function resolvePlayerClaim(params: {
     if (doc) {
       await doc.send(
         new UpdateCommand({
-          TableName: DYNAMODB_TABLE_NAME,
+          TableName: TABLE_NAME,
           Key: { PK: pk, SK: sk },
           UpdateExpression:
             "SET hasClaimedLoteria = :f, claimStatus = :rejected, resolvedAt = :now, updatedAt = :now",
