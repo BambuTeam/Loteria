@@ -230,6 +230,26 @@ export function scanLocalAssets(): AssetsCatalogPayload {
             /esferas/i,
             STATIC_BRAND_ASSETS.christmasOrnaments
           ),
+          christmasGarland: findBrand(
+            /adorno1/i,
+            STATIC_BRAND_ASSETS.christmasGarland
+          ),
+          christmasCorner: findBrand(
+            /adorno2/i,
+            STATIC_BRAND_ASSETS.christmasCorner
+          ),
+          christmasDrumTree: findBrand(
+            /boteyarbol/i,
+            STATIC_BRAND_ASSETS.christmasDrumTree
+          ),
+          christmasBell: findBrand(
+            /campana/i,
+            STATIC_BRAND_ASSETS.christmasBell
+          ),
+          christmasLantern: findBrand(
+            /farolito/i,
+            STATIC_BRAND_ASSETS.christmasLantern
+          ),
           files: mappedBrand,
         }
       : STATIC_BRAND_ASSETS;

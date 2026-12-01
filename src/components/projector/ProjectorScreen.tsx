@@ -250,6 +250,19 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         </motion.div>
 
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <div className="pointer-events-none mb-3 select-none">
+            <Image
+              src={initialAssets.brand.christmasGarland}
+              alt=""
+              width={560}
+              height={315}
+              sizes="340px"
+              priority
+              draggable={false}
+              className="h-auto w-72 object-contain sm:w-80"
+            />
+          </div>
+
           <div className="flex items-center gap-5 rounded-3xl border border-[#D4AF37]/40 bg-white px-8 py-5 shadow-soft">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -267,7 +280,23 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             />
           </div>
 
-          <div className="mt-6 flex justify-center">
+          <div className="mt-6 flex items-center justify-center gap-6 sm:gap-10">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45 }}
+            >
+              <Image
+                src={initialAssets.brand.christmasDrumTree}
+                alt="Tambor navideño"
+                width={220}
+                height={220}
+                sizes="112px"
+                draggable={false}
+                className="h-24 w-24 object-contain sm:h-28 sm:w-28"
+              />
+            </motion.div>
+
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.christmasTitle}
@@ -275,6 +304,22 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               draggable={false}
               className="h-16 w-auto object-contain sm:h-20"
             />
+
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, delay: 0.1 }}
+            >
+              <Image
+                src={initialAssets.brand.christmasLantern}
+                alt="Farolito navideño"
+                width={220}
+                height={220}
+                sizes="112px"
+                draggable={false}
+                className="h-24 w-24 object-contain sm:h-28 sm:w-28"
+              />
+            </motion.div>
           </div>
 
           <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900">
@@ -287,6 +332,36 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             </span>
             .
           </p>
+        </div>
+
+        {/* Bottom-left & bottom-right pine corners (Adorno2) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed bottom-0 left-0 z-10 select-none opacity-90"
+        >
+          <Image
+            src={initialAssets.brand.christmasCorner}
+            alt=""
+            width={280}
+            height={280}
+            sizes="144px"
+            draggable={false}
+            className="h-28 w-28 object-contain xl:h-36 xl:w-36"
+          />
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed right-0 bottom-0 z-10 select-none opacity-90"
+        >
+          <Image
+            src={initialAssets.brand.christmasCorner}
+            alt=""
+            width={280}
+            height={280}
+            sizes="144px"
+            draggable={false}
+            className="h-28 w-28 scale-x-[-1] object-contain xl:h-36 xl:w-36"
+          />
         </div>
       </main>
     );
@@ -387,7 +462,37 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       {/* Main 16:9 Split Grid — 70% Left / 30% Right */}
       <main className="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-5 p-5 lg:min-h-0 lg:grid-cols-[7fr_3fr]">
         {/* LEFT 70%: Active Card Stage */}
-        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
+        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-[#D4AF37]/40 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
+          {/* Gala pine corners anchored cleanly to bottom corners of stage (Adorno2) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-2 -left-2 z-0 select-none opacity-90"
+          >
+            <Image
+              src={initialAssets.brand.christmasCorner}
+              alt=""
+              width={280}
+              height={280}
+              sizes="(min-width: 1280px) 152px, 112px"
+              draggable={false}
+              className="h-28 w-28 object-contain xl:h-38 xl:w-38"
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-2 -bottom-2 z-0 select-none opacity-90"
+          >
+            <Image
+              src={initialAssets.brand.christmasCorner}
+              alt=""
+              width={280}
+              height={280}
+              sizes="(min-width: 1280px) 152px, 112px"
+              draggable={false}
+              className="h-28 w-28 scale-x-[-1] object-contain xl:h-38 xl:w-38"
+            />
+          </div>
+
           <AnimatePresence mode="wait">
             {isWaiting || !currentCard ? (
               <motion.div
@@ -396,25 +501,63 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.28 }}
-                className="flex max-w-xl flex-col items-center text-center"
+                className="relative z-10 flex max-w-2xl flex-col items-center text-center"
               >
-                <div className="flex items-center gap-5">
-                  <div className="flex h-24 w-24 items-center justify-center rounded-3xl border border-slate-200 bg-[#F8FAFC] p-4">
+                <div className="flex items-end justify-center gap-6 sm:gap-10">
+                  <motion.div
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45 }}
+                  >
                     <Image
-                      src={initialAssets.brand.isotipo}
-                      alt="Grupo Tritech"
-                      width={96}
-                      height={96}
-                      className="h-full w-full object-contain"
+                      src={initialAssets.brand.christmasDrumTree}
+                      alt="Tambor navideño"
+                      width={280}
+                      height={280}
+                      sizes="(min-width: 1280px) 152px, 112px"
+                      priority
+                      draggable={false}
+                      className="h-28 w-28 object-contain xl:h-36 xl:w-36"
                     />
+                  </motion.div>
+
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="flex items-center gap-4">
+                      <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5 xl:h-24 xl:w-24">
+                        <Image
+                          src={initialAssets.brand.isotipo}
+                          alt="Grupo Tritech"
+                          width={96}
+                          height={96}
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                      <Image
+                        src={initialAssets.brand.anniversarySeal}
+                        alt="50+ años"
+                        width={96}
+                        height={96}
+                        className="h-20 w-20 object-contain xl:h-24 xl:w-24"
+                      />
+                    </div>
                   </div>
-                  <Image
-                    src={initialAssets.brand.anniversarySeal}
-                    alt="50+ años"
-                    width={96}
-                    height={96}
-                    className="h-24 w-24 object-contain"
-                  />
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.1 }}
+                  >
+                    <Image
+                      src={initialAssets.brand.christmasLantern}
+                      alt="Farolito navideño"
+                      width={280}
+                      height={280}
+                      sizes="(min-width: 1280px) 152px, 112px"
+                      priority
+                      draggable={false}
+                      className="h-28 w-28 object-contain xl:h-36 xl:w-36"
+                    />
+                  </motion.div>
                 </div>
 
                 <p className="mt-6 text-sm font-semibold uppercase tracking-widest text-[#1D4ED8]">
@@ -443,7 +586,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ type: "spring", stiffness: 320, damping: 28 }}
-                className="flex w-full max-w-2xl flex-col items-center text-center"
+                className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center"
               >
                 <span className="rounded-xl bg-[#D9232E] px-4 py-1.5 font-mono text-base font-bold tabular-nums text-white xl:text-lg">
                   Carta #{calledCount}
@@ -492,7 +635,20 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
         {/* RIGHT 30%: Permanent QR + Recent History */}
         <aside className="flex flex-col gap-4 lg:min-h-0">
-          <div className="shrink-0 rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-soft">
+          <div className="shrink-0 overflow-hidden rounded-3xl border border-[#D4AF37]/45 bg-white px-5 pt-2 pb-5 text-center shadow-soft">
+            {/* Festive pine garland crowning the permanent QR card (Adorno1) */}
+            <div className="pointer-events-none mb-1 flex justify-center select-none">
+              <Image
+                src={initialAssets.brand.christmasGarland}
+                alt=""
+                width={420}
+                height={236}
+                sizes="224px"
+                draggable={false}
+                className="h-auto w-48 object-contain xl:w-56"
+              />
+            </div>
+
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[#022C70]">
                 Únete al juego
@@ -503,7 +659,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               </span>
             </div>
 
-            <div className="mx-auto mt-3 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
+            <div className="mx-auto mt-2.5 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
               <QRCodeSVG
                 value={joinUrl}
                 size={188}
@@ -511,11 +667,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 includeMargin={true}
                 fgColor="#022C70"
                 bgColor="#FFFFFF"
-                className="h-44 w-44 xl:h-48 xl:w-48"
+                className="h-40 w-40 xl:h-44 xl:w-44"
               />
             </div>
 
-            <p className="mt-3 text-sm font-semibold text-slate-900">
+            <p className="mt-2.5 text-sm font-semibold text-slate-900">
               Escanea para obtener tu cartón 3×3
             </p>
             <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
@@ -659,8 +815,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 />
               </motion.div>
 
-              <div className="px-10 py-11 sm:py-12">
-                <div className="mb-5 flex justify-center">
+              <div className="relative z-10 px-10 py-11 sm:py-12">
+                <div className="mb-4 flex justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={initialAssets.brand.christmasTitle}
@@ -670,11 +826,30 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   />
                 </div>
 
-                <div className="mx-auto flex h-18 w-18 items-center justify-center rounded-3xl border-2 border-[#D4AF37]/70 bg-[#022C70] text-[#F3D57C] shadow-soft">
-                  <Trophy className="h-9 w-9" />
-                </div>
+                {/* Animated Christmas Bell (Campana) */}
+                <motion.div
+                  animate={{ rotate: [0, -12, 12, -8, 8, 0] }}
+                  transition={{
+                    duration: 1.3,
+                    repeat: Infinity,
+                    repeatDelay: 1.3,
+                    ease: "easeInOut",
+                  }}
+                  style={{ transformOrigin: "top center" }}
+                  className="mx-auto flex h-24 w-24 items-center justify-center sm:h-28 sm:w-28"
+                >
+                  <Image
+                    src={initialAssets.brand.christmasBell}
+                    alt="Campana ganadora"
+                    width={220}
+                    height={220}
+                    sizes="112px"
+                    draggable={false}
+                    className="h-full w-full object-contain drop-shadow-sm"
+                  />
+                </motion.div>
 
-                <p className="mt-5 text-sm font-bold uppercase tracking-[0.22em] text-[#C8102E]">
+                <p className="mt-4 text-sm font-bold uppercase tracking-[0.22em] text-[#C8102E]">
                   ¡Tenemos Lotería!
                 </p>
 
@@ -696,6 +871,36 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     Cartón {formatCardNumber(activeCelebration.cartonNumber)}
                   </span>
                 </div>
+              </div>
+
+              {/* Subtle bottom pine corners on celebration card */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-2 -left-2 z-0 select-none opacity-85"
+              >
+                <Image
+                  src={initialAssets.brand.christmasCorner}
+                  alt=""
+                  width={220}
+                  height={220}
+                  sizes="112px"
+                  draggable={false}
+                  className="h-24 w-24 object-contain sm:h-28 sm:w-28"
+                />
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-2 -bottom-2 z-0 select-none opacity-85"
+              >
+                <Image
+                  src={initialAssets.brand.christmasCorner}
+                  alt=""
+                  width={220}
+                  height={220}
+                  sizes="112px"
+                  draggable={false}
+                  className="h-24 w-24 scale-x-[-1] object-contain sm:h-28 sm:w-28"
+                />
               </div>
             </motion.div>
           </motion.div>

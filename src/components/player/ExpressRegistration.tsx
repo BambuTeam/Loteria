@@ -81,38 +81,31 @@ export function ExpressRegistration({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24 }}
-          className="relative w-full max-w-md overflow-hidden rounded-3xl border border-[#D4AF37]/35 bg-white shadow-card"
+          className="relative w-full max-w-md overflow-hidden rounded-3xl border border-[#D4AF37]/40 bg-white shadow-card"
         >
           <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-          {/* Hanging Christmas Ornaments — subtle pendulum sway */}
-          <motion.div
-            aria-hidden="true"
-            animate={{ rotate: [-1.5, 1.5, -1.5] }}
-            transition={{
-              duration: 6,
-              repeat: Infinity,
-              ease: "easeInOut",
-            }}
-            style={{ transformOrigin: "top center" }}
-            className="pointer-events-none absolute top-0 right-3 z-10 select-none"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={brand.christmasOrnaments}
+          {/* Top centered pine garland crown (Adorno1) */}
+          <div className="pointer-events-none flex justify-center px-6 pt-2 select-none">
+            <Image
+              src={brand.christmasGarland}
               alt=""
+              width={480}
+              height={270}
+              sizes="(max-width: 640px) 260px, 300px"
+              priority
               draggable={false}
-              className="h-20 w-auto object-contain sm:h-24"
+              className="h-auto w-64 object-contain sm:w-72"
             />
-          </motion.div>
+          </div>
 
-          <div className="relative p-6 sm:p-8">
-            <div className="flex items-center gap-3 pr-16">
+          <div className="relative px-6 pt-2 pb-6 sm:px-8 sm:pb-8">
+            <div className="flex items-center justify-center gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
                 alt="Grupo Tritech"
-                className="h-9 w-auto object-contain"
+                className="h-8 w-auto object-contain sm:h-9"
               />
               <div className="h-6 w-px bg-slate-200" />
               <Image
@@ -120,18 +113,18 @@ export function ExpressRegistration({
                 alt="50+ años"
                 width={38}
                 height={38}
-                className="h-9 w-9 object-contain"
+                className="h-8 w-8 object-contain sm:h-9 sm:w-9"
               />
             </div>
 
-            {/* Official "Convivio Navideño" typographic graphic — prominent and crisp on mobile */}
-            <div className="mt-5 flex justify-center">
+            {/* Official "Convivio Navideño" typographic graphic */}
+            <div className="mt-3 flex justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.christmasTitle}
                 alt="Convivio Navideño"
                 draggable={false}
-                className="h-16 w-auto max-w-full object-contain sm:h-[72px]"
+                className="h-14 w-auto max-w-full object-contain sm:h-16"
               />
             </div>
 
@@ -149,12 +142,32 @@ export function ExpressRegistration({
                 />
               </div>
 
-              <h1 className="mt-2.5 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                Lotería Grupo Tritech
-              </h1>
-              <p className="mt-1 text-sm text-slate-500">
-                Ingresa tus datos para recibir tu cartón 3×3.
-              </p>
+              <div className="mt-3 flex items-center gap-3.5">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.35 }}
+                  className="shrink-0"
+                >
+                  <Image
+                    src={brand.christmasDrumTree}
+                    alt="Tambor navideño"
+                    width={128}
+                    height={128}
+                    sizes="64px"
+                    draggable={false}
+                    className="h-16 w-16 object-contain"
+                  />
+                </motion.div>
+                <div className="min-w-0">
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                    Lotería Grupo Tritech
+                  </h1>
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    Ingresa tus datos para recibir tu cartón 3×3.
+                  </p>
+                </div>
+              </div>
             </div>
 
           {notice && (

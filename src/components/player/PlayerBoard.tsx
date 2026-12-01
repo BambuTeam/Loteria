@@ -246,9 +246,20 @@ export function PlayerBoard({
                   </span>
                 </div>
               ) : (
-                <span className="text-xs text-slate-500">
-                  En espera de inicio
-                </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <Image
+                    src={brand.christmasLantern}
+                    alt=""
+                    width={48}
+                    height={48}
+                    sizes="24px"
+                    draggable={false}
+                    className="h-6 w-6 shrink-0 object-contain"
+                  />
+                  <span className="truncate text-xs text-slate-500">
+                    En espera de inicio de ronda
+                  </span>
+                </div>
               )}
             </div>
             <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-slate-400">
@@ -339,27 +350,42 @@ export function PlayerBoard({
           </div>
         )}
 
-        {/* Clean 3x3 Board Frame with Subtle Warm Gold Accent + Festive Corner Detail */}
-        <div className="relative overflow-hidden rounded-[1.75rem] border border-[#D4AF37]/55 bg-white p-2.5 pt-2.5 shadow-[0_10px_28px_-14px_rgba(212,175,55,0.28)] sm:p-3 sm:pt-3">
-          {/* Hanging ornaments anchored to the top frame margin — zero overlap with cells */}
-          <motion.div
+        {/* Clean 3x3 Board Frame with Subtle Warm Gold Accent + Exterior Pine Corners (Adorno2) */}
+        <div className="relative overflow-hidden rounded-[1.75rem] border border-[#D4AF37]/55 bg-white px-3 pt-3 pb-6 shadow-[0_10px_28px_-14px_rgba(212,175,55,0.28)] sm:px-3.5 sm:pt-3.5 sm:pb-7">
+          {/* Top-right mirrored pine corner (Adorno2) — behind cells & never overlapping titles */}
+          <div
             aria-hidden="true"
-            animate={{ rotate: [-1.5, 1.5, -1.5] }}
-            transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-            style={{ transformOrigin: "top center" }}
-            className="pointer-events-none absolute top-0 right-2 z-10 select-none"
+            className="pointer-events-none absolute -top-2 -right-2 z-0 select-none opacity-90"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={brand.christmasOrnaments}
+            <Image
+              src={brand.christmasCorner}
               alt=""
+              width={192}
+              height={192}
+              sizes="(max-width: 640px) 80px, 96px"
               draggable={false}
-              className="h-13 w-auto object-contain sm:h-14"
+              className="h-20 w-20 scale-x-[-1] scale-y-[-1] object-contain sm:h-24 sm:w-24"
             />
-          </motion.div>
+          </div>
+
+          {/* Bottom-left pine corner (Adorno2) — anchored to exterior bottom frame */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-2 -left-2 z-0 select-none opacity-90"
+          >
+            <Image
+              src={brand.christmasCorner}
+              alt=""
+              width={192}
+              height={192}
+              sizes="(max-width: 640px) 80px, 96px"
+              draggable={false}
+              className="h-20 w-20 object-contain sm:h-24 sm:w-24"
+            />
+          </div>
 
           {/* Centered "Convivio Navideño" Emblem — larger & crisp on mobile */}
-          <div className="mb-2.5 flex items-center justify-center px-11 pt-0.5">
+          <div className="relative z-10 mb-2.5 flex items-center justify-center px-10 pt-0.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.christmasTitle}
@@ -372,7 +398,7 @@ export function PlayerBoard({
           <div
             role="grid"
             aria-label={`Cartón ${formatCardNumber(session.cartonNumber)}`}
-            className="grid grid-cols-3 gap-2 sm:gap-2.5"
+            className="relative z-10 grid grid-cols-3 gap-2 sm:gap-2.5"
           >
             {session.grid.map((gridCard, idx) => {
               const card = cardMap.get(gridCard.id) ?? gridCard;
@@ -512,6 +538,32 @@ export function PlayerBoard({
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Validando cartón...
+              </>
+            ) : readiness.isReady ? (
+              <>
+                <motion.span
+                  aria-hidden="true"
+                  animate={{ rotate: [0, -12, 12, -8, 8, 0] }}
+                  transition={{
+                    duration: 1.2,
+                    repeat: Infinity,
+                    repeatDelay: 1.4,
+                    ease: "easeInOut",
+                  }}
+                  style={{ transformOrigin: "top center" }}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center"
+                >
+                  <Image
+                    src={brand.christmasBell}
+                    alt=""
+                    width={64}
+                    height={64}
+                    sizes="24px"
+                    draggable={false}
+                    className="h-6 w-6 object-contain drop-shadow-sm"
+                  />
+                </motion.span>
+                <span>Cantar Lotería</span>
               </>
             ) : (
               "Cantar Lotería"

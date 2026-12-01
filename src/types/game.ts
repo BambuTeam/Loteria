@@ -27,6 +27,11 @@ export interface BrandAssets {
   anniversarySeal: string;
   christmasTitle: string;
   christmasOrnaments: string;
+  christmasGarland: string;
+  christmasCorner: string;
+  christmasDrumTree: string;
+  christmasBell: string;
+  christmasLantern: string;
   files: BrandAssetFile[];
 }
 
