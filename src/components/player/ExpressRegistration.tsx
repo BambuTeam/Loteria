@@ -28,12 +28,12 @@ interface ExpressRegistrationProps {
 }
 
 const QUICK_DEPARTMENTS = [
-  "Ventas",
-  "Operaciones",
-  "Logística",
-  "Planta",
-  "Ingeniería",
   "Administración",
+  "Operaciones",
+  "Ventas",
+  "IT",
+  "SYSO",
+  "RRHH",
 ];
 
 export function ExpressRegistration({
@@ -212,7 +212,7 @@ export function ExpressRegistration({
                 htmlFor="player-department"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Departamento{" "}
+                Área{" "}
                 <span className="font-normal text-slate-400">(opcional)</span>
               </label>
               <input
@@ -223,7 +223,7 @@ export function ExpressRegistration({
                 enterKeyHint="done"
                 value={department}
                 onChange={(e) => onDepartmentChange(e.target.value)}
-                placeholder="Ej. Ventas Industriales"
+                placeholder="Ej. Operaciones, IT, SYSO..."
                 disabled={isSubmitting}
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-base text-slate-900 placeholder:text-slate-400 transition focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
               />
