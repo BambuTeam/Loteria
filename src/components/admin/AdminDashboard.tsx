@@ -3,13 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
+  ExternalLink,
   Grid3X3,
   LayoutGrid,
   Loader2,
   Lock,
   LogOut,
   Maximize2,
+  Mic,
+  MicOff,
   Minus,
+  Monitor,
   PlayCircle,
   PlusCircle,
   Sparkles,
@@ -35,6 +39,7 @@ import {
   playRouletteTick,
   playWinnerFanfare,
 } from "@/lib/sound";
+import { speakCardAnnouncement, stopSpeech } from "@/lib/speech";
 import { cn } from "@/lib/utils";
 import type {
   AssetsCatalogPayload,
@@ -78,6 +83,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
   const [tab, setTab] = useState<AdminTab>("live");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [customPlayUrl, setCustomPlayUrl] = useState<string | null>(null);
@@ -87,8 +93,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Roulette 1.5s shuffle animation state
+  // Roulette 1.5s shuffle animation + strict double-click draw lock
   const [isSpinning, setIsSpinning] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
   const [spinPreviewCardId, setSpinPreviewCardId] = useState<string | null>(null);
   const spinTimersRef = useRef<number[]>([]);
   const isSpinningRef = useRef(false);
@@ -123,6 +130,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   useEffect(() => {
     return () => {
       spinTimersRef.current.forEach((id) => window.clearTimeout(id));
+      stopSpeech();
     };
   }, []);
 
@@ -272,6 +280,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     });
 
     const revealTimer = window.setTimeout(async () => {
+      setIsDrawing(true);
       try {
         const res = await callAdminApi({
           action: "DRAW_CARD",
@@ -281,6 +290,14 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
           replaceData(res.state);
         }
         playCardReveal(soundEnabled);
+        if (res.drawnCardId) {
+          const drawnCard = cardMap.get(res.drawnCardId);
+          if (drawnCard) {
+            speakCardAnnouncement(drawnCard.nombre, {
+              enabled: voiceEnabled,
+            });
+          }
+        }
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : "Error al sacar la siguiente carta."
@@ -288,11 +305,30 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       } finally {
         setSpinPreviewCardId(null);
         setIsSpinning(false);
+        setIsDrawing(false);
         isSpinningRef.current = false;
       }
     }, 1500);
     spinTimersRef.current.push(revealTimer);
-  }, [meta, deck, gameId, soundEnabled, callAdminApi, replaceData]);
+  }, [
+    meta,
+    deck,
+    cardMap,
+    gameId,
+    soundEnabled,
+    voiceEnabled,
+    callAdminApi,
+    replaceData,
+  ]);
+
+  const handleOpenProjector = useCallback(() => {
+    const base =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : originUrl || process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") || "";
+    const projectorUrl = `${base}/proyector?game=${encodeURIComponent(gameId)}`;
+    window.open(projectorUrl, "_blank", "noopener,noreferrer");
+  }, [gameId, originUrl]);
 
   // Spacebar shortcut
   useEffect(() => {
@@ -599,6 +635,37 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
             <button
               type="button"
+              onClick={() => {
+                setVoiceEnabled((prev) => {
+                  const next = !prev;
+                  if (!next) stopSpeech();
+                  return next;
+                });
+              }}
+              title={
+                voiceEnabled
+                  ? "Desactivar locutor de voz"
+                  : "Activar locutor de voz (es-MX)"
+              }
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition",
+                voiceEnabled
+                  ? "border-blue-200 bg-blue-50 text-[#1D4ED8] hover:bg-blue-100"
+                  : "border-slate-200 bg-white text-slate-400 hover:text-slate-700"
+              )}
+            >
+              {voiceEnabled ? (
+                <Mic className="h-3.5 w-3.5" />
+              ) : (
+                <MicOff className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden md:inline">
+                {voiceEnabled ? "Voz ON" : "Voz OFF"}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSoundEnabled((prev) => !prev)}
               title={soundEnabled ? "Silenciar efectos" : "Activar sonido"}
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-[#022C70]"
@@ -611,15 +678,27 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             </button>
 
             {meta && (
-              <button
-                type="button"
-                onClick={() => setIsQrModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D9232E] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#B91C1C]"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Proyectar QR</span>
-                <span className="sm:hidden">QR</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenProjector}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1D4ED8]"
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Abrir Pantalla Proyector</span>
+                  <span className="sm:hidden">Proyector</span>
+                  <ExternalLink className="h-3 w-3 opacity-80" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsQrModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#D9232E] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#B91C1C]"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">QR</span>
+                </button>
+              </>
             )}
 
             <button
@@ -800,11 +879,20 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                       brand={initialAssets.brand}
                       displayedCard={displayedCard}
                       isSpinning={isSpinning}
+                      isDrawing={isDrawing}
                       calledCount={meta.calledCards.length}
                       totalCount={meta.totalDeckCount}
                       remainingCount={meta.remainingCount}
                       winners={winnersList}
                       onSpin={handleSpin}
+                      onRepeatAnnouncement={
+                        displayedCard
+                          ? () =>
+                              speakCardAnnouncement(displayedCard.nombre, {
+                                enabled: true,
+                              })
+                          : undefined
+                      }
                       onOpenReset={() => setIsResetModalOpen(true)}
                     />
                   </div>

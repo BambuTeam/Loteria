@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
-import { Dices, RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { Dices, RotateCcw, Sparkles, Trophy, Volume2 } from "lucide-react";
 import { CardVisual } from "@/components/CardVisual";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
 import type { BrandAssets, LoteriaCard, WinnerEntry } from "@/types/game";
@@ -11,11 +11,13 @@ interface RouletteCallerProps {
   brand: BrandAssets;
   displayedCard: LoteriaCard | null;
   isSpinning: boolean;
+  isDrawing?: boolean;
   calledCount: number;
   totalCount: number;
   remainingCount: number;
   winners: WinnerEntry[];
   onSpin: () => void;
+  onRepeatAnnouncement?: () => void;
   onOpenReset: () => void;
 }
 
@@ -23,14 +25,17 @@ export function RouletteCaller({
   brand,
   displayedCard,
   isSpinning,
+  isDrawing = false,
   calledCount,
   totalCount,
   remainingCount,
   winners,
   onSpin,
+  onRepeatAnnouncement,
   onOpenReset,
 }: RouletteCallerProps) {
-  const isFinished = remainingCount === 0 && !isSpinning;
+  const isBusy = isSpinning || isDrawing;
+  const isFinished = remainingCount === 0 && !isBusy;
   const progressPct =
     totalCount > 0 ? Math.round((calledCount / totalCount) * 100) : 0;
 
@@ -166,40 +171,54 @@ export function RouletteCaller({
         </AnimatePresence>
       </div>
 
-      {/* Primary Action CTA */}
-      <div className="mt-6 flex flex-col items-center gap-3">
+      {/* Primary Action CTA + Repeat Voice Button */}
+      <div className="mt-6 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
         <button
           type="button"
           onClick={onSpin}
-          disabled={isSpinning || isFinished}
+          disabled={isBusy || isFinished}
           className={cn(
             "group relative inline-flex w-full max-w-md items-center justify-center gap-3 rounded-2xl px-8 py-4 text-base font-extrabold text-white shadow-sm transition active:scale-[0.985]",
             isFinished
               ? "cursor-not-allowed bg-slate-300 text-slate-600"
-              : isSpinning
-                ? "cursor-wait bg-[#022C70]"
+              : isBusy
+                ? "cursor-wait bg-[#022C70] opacity-85"
                 : "bg-[#1D4ED8] hover:bg-[#022C70]"
           )}
         >
           <Dices
             className={cn(
               "h-5 w-5 transition-transform",
-              isSpinning ? "animate-spin" : "group-hover:rotate-12"
+              isBusy ? "animate-spin" : "group-hover:rotate-12"
             )}
           />
           <span>
             {isFinished
               ? "Todas las cartas han salido"
-              : isSpinning
-                ? "Girando ruleta..."
-                : "Sacar Nueva Carta"}
+              : isDrawing
+                ? "Guardando carta..."
+                : isSpinning
+                  ? "Girando tómbola..."
+                  : "Sacar Nueva Carta"}
           </span>
-          {!isSpinning && !isFinished && (
+          {!isBusy && !isFinished && (
             <kbd className="hidden rounded-lg border border-white/25 bg-white/10 px-2 py-0.5 font-mono text-[11px] font-medium text-blue-100 sm:inline-block">
               Espacio
             </kbd>
           )}
         </button>
+
+        {displayedCard && !isBusy && onRepeatAnnouncement && (
+          <button
+            type="button"
+            onClick={onRepeatAnnouncement}
+            title="Repetir el canto de la carta actual en voz alta"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm font-bold text-[#022C70] shadow-sm transition hover:border-[#1D4ED8] hover:bg-blue-50/60 active:scale-[0.985] sm:w-auto"
+          >
+            <Volume2 className="h-4 w-4 text-[#1D4ED8]" />
+            Repetir canto
+          </button>
+        )}
       </div>
 
       {/* Confirmed Winners Podium */}

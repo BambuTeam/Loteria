@@ -83,28 +83,60 @@ export function usePlayerSession(params: {
       return;
     }
 
-    // 3. Flush queued marks on reconnect
-    if (connectionStatus === "connected" && pendingMarksRef.current) {
-      const toSync = pendingMarksRef.current;
-      pendingMarksRef.current = null;
-      fetch("/api/game/mark", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          gameId: effectiveGameId,
-          playerId: session.playerId,
-          markedIds: toSync,
-        }),
-      })
-        .then((res) => {
-          if (res.ok) setHasPendingSync(false);
-          else pendingMarksRef.current = toSync;
+    // 3. Flush queued marks on reconnect, OR hydrate marks/grid from DynamoDB if local was behind
+    if (connectionStatus === "connected") {
+      if (pendingMarksRef.current) {
+        const toSync = pendingMarksRef.current;
+        pendingMarksRef.current = null;
+        fetch("/api/game/mark", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: effectiveGameId,
+            playerId: session.playerId,
+            markedIds: toSync,
+          }),
         })
-        .catch(() => {
-          pendingMarksRef.current = toSync;
-        });
+          .then((res) => {
+            if (res.ok) setHasPendingSync(false);
+            else pendingMarksRef.current = toSync;
+          })
+          .catch(() => {
+            pendingMarksRef.current = toSync;
+          });
+      } else if (serverPlayer && !hasPendingSync) {
+        // Reconcile marks from DynamoDB when player re-opens Safari/Chrome or re-scans QR
+        const serverMarks = serverPlayer.markedIds ?? [];
+        const localKey = [...session.markedIds].sort().join(",");
+        const serverKey = [...serverMarks].sort().join(",");
+        if (
+          serverKey !== localKey &&
+          serverPlayer.updatedAt > session.updatedAt
+        ) {
+          const restored: StoredPlayerSession = {
+            ...session,
+            grid:
+              serverPlayer.grid.length === 9 ? serverPlayer.grid : session.grid,
+            board:
+              serverPlayer.board.length === 9
+                ? serverPlayer.board
+                : session.board,
+            markedIds: serverMarks,
+            updatedAt: serverPlayer.updatedAt,
+          };
+          setSession(restored);
+          savePlayerSessionLocal(restored);
+        }
+      }
     }
-  }, [gameState, session, effectiveGameId, connectionStatus, serverPlayer]);
+  }, [
+    gameState,
+    session,
+    effectiveGameId,
+    connectionStatus,
+    serverPlayer,
+    hasPendingSync,
+  ]);
 
   const register = useCallback(
     async (playerName: string, department: string) => {
