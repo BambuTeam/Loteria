@@ -47,7 +47,29 @@ export interface WinnerEntry {
   department: string;
   cartonNumber: number;
   winMode: WinMode;
+  roundNumber: number;
   confirmedAt: number;
+}
+
+/**
+ * Persistent cross-round winner log stored in DynamoDB:
+ * PK: `EVENT#TRITECH_LOTERIA` | SK: `WINNER#${timestamp}#${playerId}`
+ * Never deleted when starting a new round.
+ */
+export interface HistoricalWinnerItem {
+  PK: "EVENT#TRITECH_LOTERIA";
+  SK: string;
+  entityType: "HISTORICAL_WINNER";
+  playerId: string;
+  playerName: string;
+  department: string;
+  gameId: string;
+  roundNumber: number;
+  winMode: WinMode;
+  cartonNumber: number;
+  place: WinnerPlace;
+  wonAt: string;
+  prizeDelivered: boolean;
 }
 
 export type ClaimStatus = "none" | "pending" | "approved" | "rejected";
@@ -94,6 +116,7 @@ export interface GameMetadataItem {
   gameId: string;
   sessionId: string;
   activeRoundId: string;
+  roundNumber: number;
   status: GameStatus;
   winMode: WinMode;
   calledCards: string[];
@@ -130,6 +153,7 @@ export interface GameStateResponse {
     gameId: string;
     sessionId: string;
     activeRoundId: string;
+    roundNumber: number;
     status: GameStatus;
     winMode: WinMode;
     calledCards: string[];
@@ -142,6 +166,7 @@ export interface GameStateResponse {
   } | null;
   players: PlayerItem[];
   claims: PlayerItem[];
+  historicalWinners: HistoricalWinnerItem[];
   serverTime: number;
 }
 

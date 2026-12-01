@@ -5,12 +5,8 @@ import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
-  BellRing,
   Check,
-  Grid3X3,
   Loader2,
-  Minus,
-  Sparkles,
   Trophy,
   X,
 } from "lucide-react";
@@ -20,7 +16,6 @@ import { fireWinnerConfetti } from "@/lib/confetti";
 import {
   buildCardMap,
   evaluateLocalWinReadiness,
-  formatWinModeDescription,
   formatWinModeLabel,
 } from "@/lib/gameLogic";
 import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
@@ -40,8 +35,9 @@ interface PlayerBoardProps {
   session: StoredPlayerSession;
   deck: LoteriaCard[];
   winMode: WinMode;
+  roundNumber: number;
+  calledCards: string[];
   currentCardId: string | null;
-  calledCount: number;
   connectionStatus: PollingStatus;
   storageMode: StorageBackendMode;
   hasPendingSync: boolean;
@@ -50,7 +46,7 @@ interface PlayerBoardProps {
   winnerEntry: WinnerEntry | null;
   isSubmittingClaim: boolean;
   error: string | null;
-  onToggleMark: (cardId: string) => void;
+  onToggleMark: (cardId: string) => "marked" | "unmarked" | "blocked";
   onCallLoteria: () => Promise<void>;
   onDismissRejection: () => void;
 }
@@ -60,8 +56,9 @@ export function PlayerBoard({
   session,
   deck,
   winMode,
+  roundNumber,
+  calledCards,
   currentCardId,
-  calledCount,
   connectionStatus,
   storageMode,
   hasPendingSync,
@@ -74,15 +71,20 @@ export function PlayerBoard({
   onCallLoteria,
   onDismissRejection,
 }: PlayerBoardProps) {
-  const [showManualConfirm, setShowManualConfirm] = useState(false);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
+  const [shakingCardId, setShakingCardId] = useState<string | null>(null);
+  const [shakeSeq, setShakeSeq] = useState(0);
+  const [notCalledNotice, setNotCalledNotice] = useState<string | null>(null);
 
   const lastTapRef = useRef<Record<string, number>>({});
   const celebratedWinnerRef = useRef<string | null>(null);
   const prevReadyRef = useRef(false);
+  const noticeTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
 
   const cardMap = useMemo(() => buildCardMap(deck), [deck]);
   const markedSet = useMemo(() => new Set(session.markedIds), [session.markedIds]);
+  const calledSet = useMemo(() => new Set(calledCards), [calledCards]);
 
   const readiness = useMemo(
     () => evaluateLocalWinReadiness(session.board, session.markedIds, winMode),
@@ -90,6 +92,13 @@ export function PlayerBoard({
   );
 
   const currentCard = currentCardId ? cardMap.get(currentCardId) ?? null : null;
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (readiness.isReady && !prevReadyRef.current) {
@@ -120,36 +129,59 @@ export function PlayerBoard({
     if (now - last < 160) return;
     lastTapRef.current[cardId] = now;
 
-    triggerHaptic(40);
-    onToggleMark(cardId);
+    const alreadyMarked = markedSet.has(cardId);
+
+    // Strict client check: if not yet called, deny cleanly with shake + discreet top pill
+    if (!alreadyMarked && !calledSet.has(cardId)) {
+      triggerHaptic([18, 28, 18]);
+      setShakingCardId(cardId);
+      setShakeSeq((s) => s + 1);
+      setNotCalledNotice("Esta pieza aún no ha salido");
+
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setShakingCardId(null);
+      }, 360);
+
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = window.setTimeout(() => {
+        setNotCalledNotice(null);
+      }, 1900);
+      return;
+    }
+
+    const result = onToggleMark(cardId);
+    if (result === "blocked") {
+      triggerHaptic([18, 28, 18]);
+      setShakingCardId(cardId);
+      setShakeSeq((s) => s + 1);
+      setNotCalledNotice("Esta pieza aún no ha salido");
+      return;
+    }
+
+    triggerHaptic(35);
   };
 
   const handleLoteriaButtonPress = async () => {
-    if (activePendingClaim || isSubmittingClaim) return;
+    if (!readiness.isReady || activePendingClaim || isSubmittingClaim) return;
     triggerHaptic([50, 40, 50]);
-
-    if (!readiness.isReady) {
-      setShowManualConfirm(true);
-      return;
-    }
     await onCallLoteria();
   };
 
-  const handleConfirmManualCall = async () => {
-    setShowManualConfirm(false);
-    await onCallLoteria();
-  };
+  const winModeLabel =
+    winMode === "THREE_IN_A_ROW" ? "Modo: 3 en línea" : "Modo: Cartón lleno";
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F8FAFC] select-none">
-      <div className="h-1 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      {/* Subtle Top Corporate Accent */}
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
 
-      {/* Sticky Corporate Card Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto max-w-md px-3.5 pt-2.5 pb-2.5">
-          {/* Row 1: BRAND Logos + Card Number */}
+      {/* Minimalist Editorial Header */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto max-w-md px-4 py-3">
+          {/* Row 1: Logos + Carton ID + Connection */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
@@ -159,15 +191,15 @@ export function PlayerBoard({
               <Image
                 src={brand.anniversarySeal}
                 alt="50+ años"
-                width={26}
-                height={26}
+                width={24}
+                height={24}
                 className="h-6 w-6 object-contain"
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <span className="rounded-lg bg-[#022C70] px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide text-white shadow-sm">
-                CARTÓN {formatCardNumber(session.cartonNumber)}
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-[#022C70] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                {formatCardNumber(session.cartonNumber)}
               </span>
               <ConnectionBadge
                 status={connectionStatus}
@@ -178,127 +210,121 @@ export function PlayerBoard({
             </div>
           </div>
 
-          {/* Row 2: Live Dynamic WinMode Banner (polled every 2.5s from DynamoDB) */}
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#1D4ED8] text-white">
-                {winMode === "THREE_IN_A_ROW" ? (
-                  <Minus className="h-3.5 w-3.5 rotate-[-45deg] stroke-[3]" />
-                ) : (
-                  <Grid3X3 className="h-3.5 w-3.5" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-extrabold text-[#022C70]">
-                  Modo: {formatWinModeLabel(winMode)}
-                </p>
-                <p className="truncate text-[10px] font-medium text-slate-600">
-                  {formatWinModeDescription(winMode)}
-                </p>
-              </div>
+          {/* Row 2: Player Identity + Round & Rule */}
+          <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-slate-900">
+                {session.playerName}
+              </p>
+              <p className="truncate text-xs text-slate-500">
+                {session.department} · Ronda {roundNumber}
+              </p>
             </div>
 
-            <span
-              className={cn(
-                "shrink-0 rounded-lg px-2 py-0.5 font-mono text-[11px] font-extrabold",
-                readiness.isReady
-                  ? "bg-emerald-600 text-white"
-                  : "border border-blue-200 bg-white text-[#022C70]"
-              )}
-            >
-              {readiness.progressText}
-            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-xs font-semibold text-[#022C70]">
+                {winModeLabel}
+              </span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                {session.markedIds.length}/9
+              </span>
+            </div>
           </div>
 
-          {/* Row 3: Player Identity + Last Called Card */}
-          <div className="mt-2 flex items-center justify-between gap-2.5 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[11px] font-bold text-slate-900">
-                {session.playerName}{" "}
-                <span className="font-medium text-slate-500">
-                  · {session.department}
+          {/* Row 3: Compact Last Called Card Indicator */}
+          <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                Última
+              </span>
+              {currentCard ? (
+                <div className="flex min-w-0 items-center gap-2">
+                  <CardVisual card={currentCard} size="xs" className="h-6 w-6" />
+                  <span className="truncate text-xs font-semibold text-slate-900">
+                    {currentCard.nombre}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-slate-500">
+                  En espera de inicio
                 </span>
-              </p>
-
-              <AnimatePresence mode="wait">
-                {currentCard ? (
-                  <motion.div
-                    key={currentCard.id}
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.18 }}
-                    className="mt-1 flex items-center gap-2"
-                  >
-                    <span className="inline-flex h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#D9232E]" />
-                    <CardVisual card={currentCard} size="xs" className="h-6 w-6" />
-                    <span className="truncate text-xs font-extrabold text-[#022C70]">
-                      {currentCard.nombre}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-400">
-                      #{calledCount}
-                    </span>
-                  </motion.div>
-                ) : (
-                  <motion.p
-                    key="waiting"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="mt-0.5 text-[11px] font-medium text-slate-500"
-                  >
-                    Esperando primera carta de la tómbola...
-                  </motion.p>
-                )}
-              </AnimatePresence>
+              )}
             </div>
+            <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-slate-400">
+              {calledCards.length}/24
+            </span>
           </div>
         </div>
       </header>
 
-      {/* Main Content: Banners + 3x3 Interactive Grid */}
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-3.5 py-3.5">
+      {/* Main Content: Discreet Top Notice + Clean 3x3 Board */}
+      <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-4">
+        {/* Discreet Floating Pill when tapping an uncalled piece */}
+        <div className="pointer-events-none mb-2 flex h-7 items-center justify-center">
+          <AnimatePresence mode="wait">
+            {notCalledNotice && (
+              <motion.div
+                key={`notice-${shakeSeq}`}
+                initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                transition={{ duration: 0.18 }}
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1 text-xs font-medium text-slate-700 shadow-soft"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#D9232E]" />
+                {notCalledNotice}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Confirmed Winner Banner */}
         {winnerEntry && (
           <button
             type="button"
             onClick={() => setShowWinnerModal(true)}
-            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-left shadow-sm"
+            className="mb-3 flex w-full items-center justify-between rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-left shadow-soft"
           >
-            <div className="flex items-center gap-2.5">
-              <Trophy className="h-5 w-5 text-amber-600" />
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <Trophy className="h-4 w-4" />
+              </div>
               <div>
-                <p className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
-                  ¡Ganador Oficial · {formatPlaceLabel(winnerEntry.place)}!
+                <p className="text-xs font-semibold text-slate-900">
+                  Ganador confirmado · {formatPlaceLabel(winnerEntry.place)}
                 </p>
-                <p className="text-[11px] text-amber-700">
-                  {formatWinModeLabel(winnerEntry.winMode)} · Toca para ver tu medalla
+                <p className="text-[11px] text-slate-500">
+                  {formatWinModeLabel(winnerEntry.winMode)} · Ronda {roundNumber}
                 </p>
               </div>
             </div>
-            <Sparkles className="h-4 w-4 text-amber-600" />
+            <span className="text-xs font-semibold text-[#1D4ED8]">Ver</span>
           </button>
         )}
 
+        {/* Rejected Claim Notice */}
         <AnimatePresence>
           {latestRejectedClaim && !activePendingClaim && !winnerEntry && (
             <motion.div
-              initial={{ opacity: 0, y: -8 }}
+              initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="mb-3 flex items-start justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+              exit={{ opacity: 0, y: -6 }}
+              className="mb-3 flex items-start justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950"
             >
               <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9232E]" />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <p className="leading-snug">
-                  <strong>Faltan cartas por salir:</strong> tu cartón aún no cumple{" "}
-                  <strong>{formatWinModeLabel(winMode)}</strong> con las cartas
-                  cantadas. ¡Revisa tus fichas y sigue jugando!
+                  Aún no se completa {formatWinModeLabel(winMode).toLowerCase()}.
+                  Continúa jugando.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onDismissRejection}
-                aria-label="Cerrar aviso"
-                className="shrink-0 rounded-lg p-1 text-red-700 hover:bg-red-100"
+                aria-label="Cerrar"
+                className="shrink-0 rounded-lg p-1 text-amber-700 hover:bg-amber-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -312,37 +338,47 @@ export function PlayerBoard({
           </div>
         )}
 
-        {/* 3x3 Board */}
+        {/* Clean 3x3 Board — Zero spoiler cues on uncalled/called tiles */}
         <div
           role="grid"
-          aria-label={`Cartón 3x3 ${formatCardNumber(session.cartonNumber)}`}
+          aria-label={`Cartón ${formatCardNumber(session.cartonNumber)}`}
           className="grid grid-cols-3 gap-2.5 sm:gap-3"
         >
           {session.grid.map((gridCard, idx) => {
             const card = cardMap.get(gridCard.id) ?? gridCard;
             const isMarked = markedSet.has(card.id);
-            const isJustCalled = currentCardId === card.id;
             const isWinningCell = readiness.highlightedIndices.has(idx);
+            const isShaking = shakingCardId === card.id;
 
             return (
               <motion.button
                 key={card.id}
                 type="button"
-                whileTap={{ scale: 0.94 }}
+                animate={
+                  isShaking
+                    ? { x: [-4, 4, -4, 4, 0] }
+                    : { x: 0 }
+                }
+                transition={
+                  isShaking
+                    ? { duration: 0.32, ease: "easeInOut" }
+                    : { duration: 0.15 }
+                }
+                whileTap={{ scale: 0.96 }}
                 onClick={() => handleTileTap(card.id)}
                 aria-pressed={isMarked}
                 className={cn(
-                  "relative flex aspect-[4/5] w-full flex-col items-center justify-between overflow-hidden rounded-2xl border-2 bg-white p-2 text-center shadow-soft transition-colors focus:outline-none",
-                  isWinningCell
-                    ? "border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/30"
-                    : isMarked
-                      ? "border-[#1D4ED8] bg-blue-50/45"
-                      : isJustCalled
-                        ? "border-[#D9232E] ring-2 ring-red-500/20"
-                        : "border-slate-200/90 active:border-[#1D4ED8]"
+                  "relative flex aspect-[4/5] w-full flex-col items-center justify-between overflow-hidden rounded-2xl border bg-white p-2 text-center shadow-soft transition-colors focus:outline-none",
+                  isShaking
+                    ? "border-[#D9232E]/70"
+                    : isWinningCell
+                      ? "border-[#1D4ED8] ring-1 ring-[#1D4ED8]/30"
+                      : isMarked
+                        ? "border-[#1D4ED8]/50 bg-slate-50/40"
+                        : "border-slate-200 hover:border-slate-300"
                 )}
               >
-                <span className="self-start font-mono text-[10px] font-bold text-slate-400">
+                <span className="self-start font-mono text-[10px] font-medium tabular-nums text-slate-400">
                   {String(card.index).padStart(2, "0")}
                 </span>
 
@@ -355,41 +391,52 @@ export function PlayerBoard({
                   />
                 </div>
 
-                <span className="line-clamp-2 w-full px-0.5 text-[11px] font-bold leading-tight text-slate-800 sm:text-xs">
+                <span className="line-clamp-2 w-full px-0.5 text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
                   {card.nombre}
                 </span>
 
+                {/* Valid Corporate Chip Stamp with Physical Spring Bounce & Confirmation Ring */}
                 <AnimatePresence>
                   {isMarked && (
                     <motion.div
-                      initial={{ scale: 0.3, opacity: 0, rotate: -24 }}
-                      animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                      exit={{ scale: 0.4, opacity: 0 }}
-                      transition={{ type: "spring", stiffness: 520, damping: 24 }}
-                      className={cn(
-                        "pointer-events-none absolute inset-0 flex items-center justify-center backdrop-blur-[0.5px]",
-                        isWinningCell ? "bg-emerald-500/15" : "bg-[#022C70]/14"
-                      )}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.14 }}
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/45 backdrop-blur-[1px]"
                     >
-                      <div
+                      <motion.div
+                        initial={{ scale: 0.45, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.6, opacity: 0 }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 460,
+                          damping: 24,
+                        }}
                         className={cn(
-                          "relative flex h-14 w-14 items-center justify-center rounded-full border-2 bg-white/95 p-1.5 shadow-md",
+                          "relative flex h-14 w-14 items-center justify-center rounded-full border-2 bg-white p-1.5 shadow-md",
                           isWinningCell
-                            ? "border-emerald-500"
-                            : "border-[#1D4ED8]"
+                            ? "border-[#D9232E] ring-4 ring-red-500/15"
+                            : "border-[#1D4ED8] ring-4 ring-blue-500/10"
                         )}
                       >
                         <Image
                           src={brand.isotipo}
-                          alt="Ficha Tritech"
-                          width={48}
-                          height={48}
+                          alt="Marca"
+                          width={46}
+                          height={46}
                           className="h-full w-full object-contain"
                         />
-                        <span className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-emerald-600 text-white shadow-sm">
-                          <Check className="h-3 w-3 stroke-[3.5]" />
+                        <span
+                          className={cn(
+                            "absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-white shadow-sm",
+                            isWinningCell ? "bg-[#D9232E]" : "bg-[#1D4ED8]"
+                          )}
+                        >
+                          <Check className="h-3 w-3 stroke-[3]" />
                         </span>
-                      </div>
+                      </motion.div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -399,51 +446,35 @@ export function PlayerBoard({
         </div>
       </main>
 
-      {/* Sticky Bottom "¡CANTAR LOTERÍA!" Button */}
-      <footer className="sticky bottom-0 z-20 border-t border-slate-200/90 bg-white/95 px-3.5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+      {/* Clean Bottom CTA — Smooth State Transition when Rule is Completed */}
+      <footer className="sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] backdrop-blur-md">
         <div className="mx-auto max-w-md">
           <motion.button
             type="button"
             onClick={handleLoteriaButtonPress}
-            disabled={Boolean(activePendingClaim) || isSubmittingClaim}
-            animate={
-              readiness.isReady && !activePendingClaim && !winnerEntry
-                ? {
-                    scale: [1, 1.025, 1],
-                    boxShadow: [
-                      "0 0 0 0 rgba(217, 35, 46, 0.55)",
-                      "0 0 0 12px rgba(217, 35, 46, 0)",
-                      "0 0 0 0 rgba(217, 35, 46, 0)",
-                    ],
-                  }
-                : undefined
+            disabled={
+              !readiness.isReady || Boolean(activePendingClaim) || isSubmittingClaim
             }
-            transition={
-              readiness.isReady && !activePendingClaim && !winnerEntry
-                ? { repeat: Infinity, duration: 1.35, ease: "easeInOut" }
-                : undefined
-            }
+            animate={{
+              scale: readiness.isReady && !activePendingClaim ? 1 : 0.995,
+            }}
+            transition={{ duration: 0.25, ease: "easeOut" }}
             className={cn(
-              "inline-flex w-full items-center justify-center gap-2.5 rounded-2xl px-6 py-4 text-base font-extrabold tracking-wide text-white shadow-sm transition active:scale-[0.98]",
-              activePendingClaim
-                ? "cursor-wait bg-amber-500"
+              "inline-flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-4 text-[15px] font-semibold tracking-tight transition-all duration-300",
+              activePendingClaim || isSubmittingClaim
+                ? "cursor-wait bg-[#022C70] text-white"
                 : readiness.isReady
-                  ? "bg-[#D9232E] hover:bg-[#B91C1C]"
-                  : "bg-[#022C70] hover:bg-[#1D4ED8]"
+                  ? "bg-[#D9232E] text-white shadow-card hover:bg-[#B91C1C] active:scale-[0.985]"
+                  : "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400"
             )}
           >
             {activePendingClaim || isSubmittingClaim ? (
               <>
-                <Loader2 className="h-5 w-5 animate-spin" />
-                Validando tu cartón...
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Validando cartón...
               </>
             ) : (
-              <>
-                <BellRing className="h-5 w-5" />
-                {readiness.isReady
-                  ? `¡CANTAR LOTERÍA! (${formatWinModeLabel(winMode)})`
-                  : "¡CANTAR LOTERÍA!"}
-              </>
+              "Cantar Lotería"
             )}
           </motion.button>
         </div>
@@ -456,73 +487,26 @@ export function PlayerBoard({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-5 backdrop-blur-sm"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm"
           >
             <motion.div
-              initial={{ scale: 0.92, opacity: 0 }}
+              initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
               className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-2xl"
             >
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-blue-50 text-[#1D4ED8]">
-                <Loader2 className="h-8 w-8 animate-spin" />
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-[#1D4ED8]">
+                <Loader2 className="h-6 w-6 animate-spin" />
               </div>
-              <span className="mt-4 inline-block rounded-full bg-[#022C70] px-3 py-1 font-mono text-xs font-bold text-white">
-                CARTÓN {formatCardNumber(session.cartonNumber)}
-              </span>
-              <h2 className="mt-3 text-xl font-extrabold text-slate-900">
-                ¡Lotería enviada!
+              <p className="mt-4 font-mono text-xs font-semibold tabular-nums text-slate-500">
+                Cartón {formatCardNumber(session.cartonNumber)}
+              </p>
+              <h2 className="mt-1 text-lg font-bold text-slate-900">
+                Validando tu cartón
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                Validando tu cartón 3×3 en modo{" "}
-                <strong>{formatWinModeLabel(winMode)}</strong> con el animador...
+              <p className="mt-1.5 text-sm text-slate-500">
+                El coordinador está confirmando tu jugada en pantalla.
               </p>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Manual Confirmation Sheet */}
-      <AnimatePresence>
-        {showManualConfirm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/50 p-4 backdrop-blur-sm sm:items-center"
-            onClick={() => setShowManualConfirm(false)}
-          >
-            <motion.div
-              initial={{ y: 40, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 30, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl"
-            >
-              <h3 className="text-lg font-extrabold text-slate-900">
-                ¿Seguro que deseas cantar Lotería?
-              </h3>
-              <p className="mt-2 text-sm text-slate-600">
-                {winMode === "THREE_IN_A_ROW"
-                  ? "La regla activa es 3 en Línea y aún no tienes marcada una fila, columna o diagonal completa."
-                  : `La regla activa es Cartón Lleno y tienes marcadas ${session.markedIds.length} de 9 casillas.`}
-              </p>
-              <div className="mt-5 flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowManualConfirm(false)}
-                  className="flex-1 rounded-2xl border border-slate-200 py-3 text-sm font-semibold text-slate-700"
-                >
-                  Seguir jugando
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmManualCall}
-                  className="flex-1 rounded-2xl bg-[#D9232E] py-3 text-sm font-bold text-white"
-                >
-                  Enviar igual
-                </button>
-              </div>
             </motion.div>
           </motion.div>
         )}
@@ -535,43 +519,42 @@ export function PlayerBoard({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-5 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-5 backdrop-blur-sm"
             onClick={() => setShowWinnerModal(false)}
           >
             <motion.div
-              initial={{ scale: 0.85, opacity: 0, y: 20 }}
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.92, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 320, damping: 22 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 320, damping: 28 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm overflow-hidden rounded-3xl border border-blue-200 bg-white text-center shadow-2xl"
+              className="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white text-center shadow-2xl"
             >
-              <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+              <div className="h-1 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
               <div className="p-7">
-                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#022C70] via-[#1D4ED8] to-[#15AE83] text-white shadow-lg">
-                  <Trophy className="h-10 w-10" />
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#022C70] text-white">
+                  <Trophy className="h-8 w-8" />
                 </div>
 
-                <span className="mt-4 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-                  ¡Ganador Válido · {formatWinModeLabel(winnerEntry.winMode)}!
-                </span>
-
-                <h2 className="mt-3 text-3xl font-black tracking-tight text-slate-900">
+                <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                  Ganador confirmado · Ronda {roundNumber}
+                </p>
+                <h2 className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
                   {formatPlaceLabel(winnerEntry.place)}
                 </h2>
-                <p className="mt-1.5 text-base font-bold text-slate-800">
+                <p className="mt-2 text-base font-semibold text-slate-800">
                   {session.playerName}
                 </p>
-                <p className="text-xs font-semibold text-slate-500">
-                  {session.department} · CARTÓN {formatCardNumber(session.cartonNumber)}
+                <p className="text-xs text-slate-500">
+                  {session.department} · Cartón {formatCardNumber(session.cartonNumber)}
                 </p>
 
                 <button
                   type="button"
                   onClick={() => setShowWinnerModal(false)}
-                  className="mt-6 w-full rounded-2xl bg-[#022C70] py-3.5 text-sm font-bold text-white shadow-sm hover:bg-[#1D4ED8]"
+                  className="mt-6 w-full rounded-2xl bg-[#022C70] py-3.5 text-sm font-semibold text-white transition hover:bg-[#1D4ED8]"
                 >
-                  Ver mi cartón ganador
+                  Continuar
                 </button>
               </div>
             </motion.div>

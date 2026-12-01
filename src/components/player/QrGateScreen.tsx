@@ -13,62 +13,55 @@ interface QrGateScreenProps {
 export function QrGateScreen({ brand, reason }: QrGateScreenProps) {
   const headline =
     reason === "closed"
-      ? "Esta ronda ha finalizado"
+      ? "Ronda finalizada"
       : reason === "not-found"
         ? "Código de partida no disponible"
         : "Escanea el código QR oficial del evento para obtener tu cartón";
 
   const description =
     reason === "closed"
-      ? "Espera a que el animador proyecte el código QR de la siguiente ronda o escanea el QR oficial del evento."
+      ? "Espera el código QR de la siguiente ronda."
       : reason === "not-found"
-        ? "Verifica que hayas escaneado el código QR proyectado actualmente en la pantalla del evento."
-        : "Apunta la cámara de tu celular al código QR proyectado en pantalla para recibir tu cartón 3×3 único.";
+        ? "Verifica el código QR proyectado en pantalla."
+        : "Usa la cámara de tu teléfono sobre el código proyectado en el salón.";
 
   return (
     <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-      <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
 
       <div className="flex flex-1 items-center justify-center px-4 py-10">
         <motion.div
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-          className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-card sm:p-9"
+          transition={{ duration: 0.24 }}
+          className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card"
         >
-          {/* Corporate Logos */}
           <div className="flex items-center justify-center gap-3.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-10 w-auto object-contain"
+              className="h-9 w-auto object-contain"
             />
-            <div className="h-8 w-px bg-slate-200" />
+            <div className="h-7 w-px bg-slate-200" />
             <Image
               src={brand.anniversarySeal}
               alt="50+ años"
-              width={44}
-              height={44}
-              className="h-10 w-10 object-contain"
+              width={40}
+              height={40}
+              className="h-9 w-9 object-contain"
             />
           </div>
 
-          <div className="mx-auto mt-7 flex h-20 w-20 items-center justify-center rounded-3xl border border-blue-100 bg-blue-50/80 text-[#1D4ED8]">
-            <QrCode className="h-10 w-10" />
+          <div className="mx-auto mt-7 flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200 bg-[#F8FAFC] text-[#022C70]">
+            <QrCode className="h-8 w-8" />
           </div>
 
-          <span className="mt-5 inline-flex items-center rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-            Lotería Corporativa · Grupo Tritech / FUCHS
-          </span>
-
-          <h1 className="mt-3 text-xl font-extrabold leading-snug tracking-tight text-slate-900 sm:text-2xl">
+          <h1 className="mt-5 text-xl font-bold leading-snug tracking-tight text-slate-900">
             {headline}
           </h1>
 
-          <p className="mt-2.5 text-sm leading-relaxed text-slate-500">
-            {description}
-          </p>
+          <p className="mt-2 text-sm text-slate-500">{description}</p>
         </motion.div>
       </div>
     </main>

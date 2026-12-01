@@ -2,20 +2,27 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   BellRing,
   CheckCircle2,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { evaluatePlayerAudit } from "@/lib/gameLogic";
+import { evaluatePlayerAudit, findPriorWinsForPlayer } from "@/lib/gameLogic";
 import { cn, formatCardNumber } from "@/lib/utils";
-import type { LoteriaCard, PlayerItem, WinMode } from "@/types/game";
+import type {
+  HistoricalWinnerItem,
+  LoteriaCard,
+  PlayerItem,
+  WinMode,
+} from "@/types/game";
 
 interface LoteriaAlertBannerProps {
   pendingClaims: PlayerItem[];
   calledCards: string[];
   deck: LoteriaCard[];
   winMode: WinMode;
+  historicalWinners: HistoricalWinnerItem[];
   onAuditClaim: (player: PlayerItem) => void;
 }
 
@@ -24,6 +31,7 @@ export function LoteriaAlertBanner({
   calledCards,
   deck,
   winMode,
+  historicalWinners,
   onAuditClaim,
 }: LoteriaAlertBannerProps) {
   const primary = pendingClaims[0];
@@ -39,6 +47,10 @@ export function LoteriaAlertBanner({
       })
     : null;
 
+  const priorWins = primary
+    ? findPriorWinsForPlayer(primary, historicalWinners)
+    : [];
+
   const isValid = Boolean(primary?.claimValid && liveAudit?.isValidLoteria);
 
   return (
@@ -46,37 +58,33 @@ export function LoteriaAlertBanner({
       {primary && liveAudit && (
         <motion.div
           key={primary.playerId}
-          initial={{ opacity: 0, y: -24, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -16, scale: 0.98 }}
-          transition={{ type: "spring", stiffness: 360, damping: 28 }}
+          initial={{ opacity: 0, y: -14 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={{ type: "spring", stiffness: 340, damping: 28 }}
           className={cn(
-            "mb-5 overflow-hidden rounded-2xl border-2 p-4 shadow-card",
-            isValid
-              ? "border-emerald-500 bg-gradient-to-r from-emerald-50 via-white to-blue-50"
-              : "border-[#D9232E] bg-gradient-to-r from-red-50 via-white to-amber-50"
+            "mb-5 overflow-hidden rounded-2xl border bg-white p-4 shadow-card",
+            isValid ? "border-emerald-300" : "border-red-300"
           )}
           role="alert"
           aria-live="assertive"
         >
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3.5">
-              <motion.div
-                animate={{ rotate: [-10, 10, -10, 10, 0] }}
-                transition={{ repeat: Infinity, repeatDelay: 1.4, duration: 0.6 }}
+            <div className="flex items-start gap-3.5 sm:items-center">
+              <div
                 className={cn(
-                  "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm",
+                  "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white",
                   isValid ? "bg-emerald-600" : "bg-[#D9232E]"
                 )}
               >
-                <BellRing className="h-6 w-6" />
-              </motion.div>
+                <BellRing className="h-5 w-5" />
+              </div>
 
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white",
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white",
                       isValid ? "bg-emerald-600" : "bg-[#D9232E]"
                     )}
                   >
@@ -88,22 +96,26 @@ export function LoteriaAlertBanner({
                     {liveAudit.verdictLabel}
                   </span>
 
-                  {primary.department && (
-                    <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                      {primary.department}
+                  {priorWins.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                      YA GANÓ ANTERIORMENTE (Ronda #
+                      {priorWins.map((w) => w.roundNumber).join(", #")})
                     </span>
                   )}
 
                   {extraCount > 0 && (
-                    <span className="inline-flex items-center rounded-full bg-[#022C70] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                    <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-slate-700">
                       +{extraCount} en espera
                     </span>
                   )}
                 </div>
 
-                <p className="mt-1 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
-                  ¡{primary.playerName} (Cartón{" "}
-                  {formatCardNumber(primary.cartonNumber)}) ha cantado LOTERÍA!
+                <p className="mt-1 text-base font-bold tracking-tight text-slate-900 sm:text-lg">
+                  {primary.playerName} · {primary.department} · Cartón{" "}
+                  <span className="font-mono tabular-nums">
+                    {formatCardNumber(primary.cartonNumber)}
+                  </span>
                 </p>
               </div>
             </div>
@@ -111,10 +123,10 @@ export function LoteriaAlertBanner({
             <button
               type="button"
               onClick={() => onAuditClaim(primary)}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#022C70] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] active:scale-[0.98]"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#022C70] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1D4ED8]"
             >
-              <ShieldCheck className="h-4 w-4 text-emerald-300" />
-              Auditar Cartón 3×3
+              <ShieldCheck className="h-4 w-4" />
+              Auditar cartón
             </button>
           </div>
         </motion.div>

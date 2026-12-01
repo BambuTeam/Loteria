@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   createOrResetGame,
   drawNextGameCard,
+  getGameState,
   resolvePlayerClaim,
   setGameWinMode,
+  toggleHistoricalWinnerPrize,
 } from "@/lib/dynamoRepository";
 import type { WinMode, WinnerPlace } from "@/types/game";
 
@@ -32,6 +34,8 @@ export async function POST(request: NextRequest) {
       playerId?: string;
       decision?: "approve" | "reject";
       place?: WinnerPlace;
+      winnerSk?: string;
+      prizeDelivered?: boolean;
     };
 
     const action = body.action;
@@ -88,6 +92,21 @@ export async function POST(request: NextRequest) {
           decision: body.decision,
           place: body.place,
         });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "TOGGLE_PRIZE_DELIVERED": {
+        if (!body.winnerSk || typeof body.prizeDelivered !== "boolean") {
+          return NextResponse.json(
+            { error: "winnerSk y prizeDelivered son obligatorios." },
+            { status: 400 }
+          );
+        }
+        await toggleHistoricalWinnerPrize({
+          winnerSk: body.winnerSk,
+          prizeDelivered: body.prizeDelivered,
+        });
+        const state = gameId ? await getGameState(gameId) : undefined;
         return NextResponse.json({ ok: true, state });
       }
 

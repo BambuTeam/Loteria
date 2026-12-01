@@ -250,49 +250,69 @@ export function usePlayerSession(params: {
   );
 
   const toggleMark = useCallback(
-    (cardId: string) => {
-      if (!effectiveGameId) return;
-      setSession((prev) => {
-        if (!prev || !prev.board.includes(cardId)) return prev;
+    (cardId: string): "marked" | "unmarked" | "blocked" => {
+      if (!effectiveGameId || !session) return "blocked";
+      if (!session.board.includes(cardId)) return "blocked";
 
-        const exists = prev.markedIds.includes(cardId);
-        const nextMarked = exists
-          ? prev.markedIds.filter((id) => id !== cardId)
-          : [...prev.markedIds, cardId];
+      const isAlreadyMarked = session.markedIds.includes(cardId);
+      const calledCards = gameState?.metadata?.calledCards ?? [];
 
-        const optimistic: StoredPlayerSession = {
-          ...prev,
+      // Strict client-side lock: never mark a card that has not been called yet
+      if (!isAlreadyMarked && !calledCards.includes(cardId)) {
+        return "blocked";
+      }
+
+      const nextMarked = isAlreadyMarked
+        ? session.markedIds.filter((id) => id !== cardId)
+        : [...session.markedIds, cardId];
+
+      const optimistic: StoredPlayerSession = {
+        ...session,
+        markedIds: nextMarked,
+        updatedAt: Date.now(),
+      };
+      setSession(optimistic);
+      savePlayerSessionLocal(optimistic);
+      setHasPendingSync(true);
+
+      fetch("/api/game/mark", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: effectiveGameId,
+          playerId: session.playerId,
+          cardId,
           markedIds: nextMarked,
-          updatedAt: Date.now(),
-        };
-        savePlayerSessionLocal(optimistic);
-        setHasPendingSync(true);
-
-        fetch("/api/game/mark", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            gameId: effectiveGameId,
-            playerId: prev.playerId,
-            markedIds: nextMarked,
-          }),
-        })
-          .then((res) => {
-            if (res.ok) {
-              setHasPendingSync(false);
-              pendingMarksRef.current = null;
-            } else {
-              pendingMarksRef.current = nextMarked;
-            }
-          })
-          .catch(() => {
+        }),
+      })
+        .then(async (res) => {
+          if (res.ok) {
+            setHasPendingSync(false);
+            pendingMarksRef.current = null;
+          } else if (res.status === 400) {
+            // Server confirmed card wasn't called -> revert optimistic mark
+            setSession((curr) => {
+              if (!curr) return curr;
+              const reverted = {
+                ...curr,
+                markedIds: curr.markedIds.filter((id) => id !== cardId),
+                updatedAt: Date.now(),
+              };
+              savePlayerSessionLocal(reverted);
+              return reverted;
+            });
+            setHasPendingSync(false);
+          } else {
             pendingMarksRef.current = nextMarked;
-          });
+          }
+        })
+        .catch(() => {
+          pendingMarksRef.current = nextMarked;
+        });
 
-        return optimistic;
-      });
+      return isAlreadyMarked ? "unmarked" : "marked";
     },
-    [effectiveGameId]
+    [effectiveGameId, session, gameState]
   );
 
   const callLoteria = useCallback(async () => {

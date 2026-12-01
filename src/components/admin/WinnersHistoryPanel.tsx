@@ -1,0 +1,214 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Check, Search, Trophy } from "lucide-react";
+import { formatWinModeLabel } from "@/lib/gameLogic";
+import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
+import type { HistoricalWinnerItem } from "@/types/game";
+
+interface WinnersHistoryPanelProps {
+  winners: HistoricalWinnerItem[];
+  onTogglePrizeDelivered: (
+    winnerSk: string,
+    prizeDelivered: boolean
+  ) => Promise<void>;
+}
+
+function formatWonTime(isoString: string): string {
+  try {
+    const date = new Date(isoString);
+    return date.toLocaleTimeString("es-MX", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "--:--";
+  }
+}
+
+export function WinnersHistoryPanel({
+  winners,
+  onTogglePrizeDelivered,
+}: WinnersHistoryPanelProps) {
+  const [query, setQuery] = useState("");
+  const [busySk, setBusySk] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return winners;
+    return winners.filter(
+      (w) =>
+        w.playerName.toLowerCase().includes(q) ||
+        w.department.toLowerCase().includes(q) ||
+        String(w.roundNumber).includes(q) ||
+        formatCardNumber(w.cartonNumber).includes(q)
+    );
+  }, [winners, query]);
+
+  const deliveredCount = useMemo(
+    () => winners.filter((w) => w.prizeDelivered).length,
+    [winners]
+  );
+
+  const handleToggle = async (item: HistoricalWinnerItem) => {
+    if (busySk) return;
+    setBusySk(item.SK);
+    try {
+      await onTogglePrizeDelivered(item.SK, !item.prizeDelivered);
+    } finally {
+      setBusySk(null);
+    }
+  };
+
+  return (
+    <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
+      {/* Header */}
+      <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-[#022C70]">
+            <Trophy className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Registro de Ganadores (Historial)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Persistente entre rondas · Control de entrega de premios
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+          <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-1.5 text-slate-700">
+            Total: {winners.length}
+          </span>
+          <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-800">
+            Entregados: {deliveredCount}
+          </span>
+          <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-amber-800">
+            Pendientes: {winners.length - deliveredCount}
+          </span>
+        </div>
+      </div>
+
+      {/* Search */}
+      {winners.length > 0 && (
+        <div className="relative mt-4 max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar por nombre, departamento o ronda..."
+            className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] py-2 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+          />
+        </div>
+      )}
+
+      {/* Table / Empty State */}
+      {filtered.length === 0 ? (
+        <div className="mt-5 rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] px-6 py-12 text-center">
+          <p className="text-sm font-semibold text-slate-600">
+            {winners.length === 0
+              ? "Aún no hay ganadores registrados"
+              : "Sin resultados para tu búsqueda"}
+          </p>
+          {winners.length === 0 && (
+            <p className="mt-1 text-xs text-slate-400">
+              Cada ganador confirmado en cualquier ronda quedará archivado aquí de
+              forma permanente.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="py-2.5 pr-4">Ganador</th>
+                <th className="py-2.5 pr-4">Departamento</th>
+                <th className="py-2.5 pr-4">Ronda</th>
+                <th className="py-2.5 pr-4">Modo</th>
+                <th className="py-2.5 pr-4">Hora</th>
+                <th className="py-2.5 text-right">Premio entregado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((item) => {
+                const isUpdating = busySk === item.SK;
+                return (
+                  <tr key={item.SK} className="transition hover:bg-[#F8FAFC]">
+                    <td className="py-3.5 pr-4">
+                      <div className="flex items-center gap-2.5">
+                        <span className="rounded-md bg-[#022C70] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                          {formatCardNumber(item.cartonNumber)}
+                        </span>
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {item.playerName}
+                          </p>
+                          <p className="text-[11px] font-medium text-slate-400">
+                            {formatPlaceLabel(item.place)}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="py-3.5 pr-4 text-slate-600">
+                      {item.department}
+                    </td>
+
+                    <td className="py-3.5 pr-4">
+                      <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-slate-700">
+                        Ronda {item.roundNumber}
+                      </span>
+                    </td>
+
+                    <td className="py-3.5 pr-4 text-xs font-medium text-slate-600">
+                      {formatWinModeLabel(item.winMode)}
+                    </td>
+
+                    <td className="py-3.5 pr-4 font-mono text-xs tabular-nums text-slate-500">
+                      {formatWonTime(item.wonAt)}
+                    </td>
+
+                    <td className="py-3.5 text-right">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.prizeDelivered}
+                        disabled={isUpdating}
+                        onClick={() => handleToggle(item)}
+                        className={cn(
+                          "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50",
+                          item.prizeDelivered
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "flex h-4 w-4 items-center justify-center rounded border transition",
+                            item.prizeDelivered
+                              ? "border-emerald-600 bg-emerald-600 text-white"
+                              : "border-slate-300 bg-white"
+                          )}
+                        >
+                          {item.prizeDelivered && (
+                            <Check className="h-3 w-3 stroke-[3]" />
+                          )}
+                        </span>
+                        {item.prizeDelivered ? "Entregado" : "Pendiente"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

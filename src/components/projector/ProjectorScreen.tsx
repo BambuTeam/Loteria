@@ -10,8 +10,6 @@ import {
   Maximize,
   Minimize,
   Minus,
-  QrCode,
-  Sparkles,
   Trophy,
   Users,
   Volume2,
@@ -64,7 +62,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const seenWinnerKeysRef = useRef<Set<string>>(new Set());
   const hasSeededInitialStateRef = useRef(false);
 
-  // Fast 1.5s read-only polling for near-instant projector sync
   const { data: gameState, loading } = useGamePolling({
     gameId: activeGameId,
     intervalMs: 1500,
@@ -77,7 +74,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     }
   }, []);
 
-  // Track fullscreen changes
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -86,7 +82,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // Auto-hide discreet corner controls after 2.8s of cursor inactivity
   useEffect(() => {
     const revealControls = () => {
       setControlsVisible(true);
@@ -143,7 +138,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       .reverse();
   }, [meta, cardMap]);
 
-  // Announce newly drawn card (and auto-close any lingering winner overlay when next card drops)
   useEffect(() => {
     if (!meta) return;
 
@@ -165,16 +159,13 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     if (cardKey && cardKey !== lastAnnouncedCardKeyRef.current) {
       lastAnnouncedCardKeyRef.current = cardKey;
       setActiveCelebration(null);
-      if (currentCard) {
-        if (voiceEnabled) {
-          playCardReveal(true);
-          speakCardAnnouncement(currentCard.nombre, { enabled: true });
-        }
+      if (currentCard && voiceEnabled) {
+        playCardReveal(true);
+        speakCardAnnouncement(currentCard.nombre, { enabled: true });
       }
     }
   }, [meta, currentCard, voiceEnabled]);
 
-  // Detect newly confirmed winners and trigger giant celebration overlay + confetti
   useEffect(() => {
     if (!meta || !hasSeededInitialStateRef.current) return;
 
@@ -191,7 +182,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         if (voiceEnabled) {
           playWinnerFanfare(true);
           speakCardAnnouncement(
-            `¡Tenemos Lotería! ${formatPlaceLabel(winner.place)} para ${winner.playerName}`,
+            `Tenemos Lotería. ${formatPlaceLabel(winner.place)} para ${winner.playerName}`,
             { enabled: true }
           );
         }
@@ -214,7 +205,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         await document.exitFullscreen();
       }
     } catch {
-      // Ignore fullscreen denial
+      // Ignore
     }
   };
 
@@ -228,48 +219,46 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
   if (loading && !gameState) {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-[#F8FAFC] p-6">
-        <Loader2 className="h-10 w-10 animate-spin text-[#1D4ED8]" />
-        <p className="text-base font-semibold text-slate-500">
-          Conectando pantalla de proyección...
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F8FAFC] p-6">
+        <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
+        <p className="text-sm font-medium text-slate-500">
+          Conectando pantalla...
         </p>
       </main>
     );
   }
 
-  // Minimalist Standby Screen if game does not exist yet (zero admin links)
   if (!meta) {
     return (
       <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-        <div className="h-2 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <div className="flex items-center gap-5 rounded-3xl border border-slate-200 bg-white px-8 py-5 shadow-soft">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-14 w-auto object-contain"
+              className="h-12 w-auto object-contain"
             />
-            <div className="h-12 w-px bg-slate-200" />
+            <div className="h-10 w-px bg-slate-200" />
             <Image
               src={initialAssets.brand.anniversarySeal}
               alt="50+ años"
-              width={60}
-              height={60}
-              className="h-14 w-14 object-contain"
+              width={52}
+              height={52}
+              className="h-12 w-12 object-contain"
             />
           </div>
 
-          <h1 className="mt-8 text-4xl font-black tracking-tight text-[#022C70]">
-            Lotería Corporativa Grupo Tritech · FUCHS
+          <h1 className="mt-8 text-3xl font-bold tracking-tight text-slate-900">
+            Lotería Grupo Tritech · FUCHS
           </h1>
-          <p className="mt-3 max-w-xl text-lg font-medium text-slate-500">
-            Esperando a que inicie la partida{" "}
-            <span className="rounded-lg bg-slate-200/70 px-2.5 py-0.5 font-mono text-base font-bold text-slate-800">
+          <p className="mt-2 max-w-md text-base text-slate-500">
+            En espera de iniciar la partida{" "}
+            <span className="font-mono font-semibold text-slate-700">
               {activeGameId}
             </span>
-            . Esta pantalla se sincronizará automáticamente en cuanto comience el
-            evento.
+            .
           </p>
         </div>
       </main>
@@ -282,89 +271,74 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const winnersList = Object.values(meta.winners).sort(
     (a, b) => a.place - b.place
   );
+  const modeLabel =
+    meta.winMode === "THREE_IN_A_ROW" ? "MODO: 3 EN LÍNEA" : "MODO: CARTÓN LLENO";
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
-      {/* Top Corporate Stripe */}
-      <div className="h-2 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
 
-      {/* 16:9 High-Contrast Corporate Header */}
-      <header className="shrink-0 border-b border-slate-200/90 bg-white px-6 py-3.5 shadow-sm">
+      {/* Minimalist 16:9 Header */}
+      <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-3.5">
         <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-4">
-          {/* Brand Logos: Grupo Tritech + 50+ Años + FUCHS */}
           <div className="flex items-center gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-10 w-auto object-contain xl:h-12"
+              className="h-10 w-auto object-contain xl:h-11"
             />
-            <div className="h-9 w-px bg-slate-200" />
+            <div className="h-8 w-px bg-slate-200" />
             <Image
               src={initialAssets.brand.anniversarySeal}
               alt="50+ años"
-              width={48}
-              height={48}
-              className="h-10 w-10 object-contain xl:h-12 xl:w-12"
+              width={44}
+              height={44}
+              className="h-10 w-10 object-contain xl:h-11 xl:w-11"
             />
-            <span className="hidden rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-black tracking-wider text-[#D9232E] sm:inline-flex">
+            <span className="hidden rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold tracking-wider text-[#D9232E] sm:inline-flex">
               FUCHS
             </span>
           </div>
 
-          {/* Center Large Active Win Mode Indicator */}
           <div
             className={cn(
-              "inline-flex items-center gap-3 rounded-2xl px-6 py-2.5 text-white shadow-sm transition-colors",
+              "inline-flex items-center gap-2.5 rounded-xl px-5 py-2 text-white",
               meta.winMode === "THREE_IN_A_ROW" ? "bg-[#1D4ED8]" : "bg-[#022C70]"
             )}
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15">
-              {meta.winMode === "THREE_IN_A_ROW" ? (
-                <Minus className="h-5 w-5 rotate-[-45deg] stroke-[3]" />
-              ) : (
-                <Grid3X3 className="h-5 w-5" />
-              )}
+            {meta.winMode === "THREE_IN_A_ROW" ? (
+              <Minus className="h-4 w-4 rotate-[-45deg] stroke-[3]" />
+            ) : (
+              <Grid3X3 className="h-4 w-4" />
+            )}
+            <span className="text-base font-bold tracking-wide xl:text-xl">
+              {modeLabel}
             </span>
-            <span className="text-lg font-black uppercase tracking-wider xl:text-2xl">
-              MODO: {formatWinModeLabel(meta.winMode)}
+            <span className="ml-1 rounded-md bg-white/15 px-2 py-0.5 text-xs font-semibold">
+              Ronda {meta.roundNumber}
             </span>
           </div>
 
-          {/* Right Counter */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <div className="text-right">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Cartas Cantadas
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                Cartas
               </p>
-              <p className="font-mono text-2xl font-black tracking-tight text-[#022C70] xl:text-3xl">
+              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 xl:text-3xl">
                 {calledCount}{" "}
                 <span className="text-slate-400">/ {totalCount}</span>
               </p>
             </div>
-            <span
-              title="Sincronizado en vivo"
-              className="h-3 w-3 rounded-full bg-emerald-500 ring-4 ring-emerald-100"
-            />
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
           </div>
         </div>
       </header>
 
-      {/* Main 16:9 Split Layout — 70% Left (Active Card) / 30% Right (Permanent QR + History) */}
+      {/* Main 16:9 Split Grid — 70% Left / 30% Right */}
       <main className="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-5 p-5 lg:min-h-0 lg:grid-cols-[7fr_3fr]">
         {/* LEFT 70%: Active Card Stage */}
-        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-6 shadow-card lg:min-h-0 xl:p-10">
-          {/* Subtle Corporate Watermark Corner */}
-          <div className="pointer-events-none absolute -right-12 -bottom-12 opacity-[0.04]">
-            <Image
-              src={initialAssets.brand.isotipo}
-              alt=""
-              width={320}
-              height={320}
-              className="h-72 w-72 object-contain"
-            />
-          </div>
-
+        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
           <AnimatePresence mode="wait">
             {isWaiting || !currentCard ? (
               <motion.div
@@ -372,72 +346,60 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.35 }}
-                className="relative z-10 flex max-w-2xl flex-col items-center text-center"
+                transition={{ duration: 0.28 }}
+                className="flex max-w-xl flex-col items-center text-center"
               >
                 <div className="flex items-center gap-5">
-                  <div className="flex h-28 w-28 items-center justify-center rounded-3xl border border-blue-100 bg-blue-50/70 p-4 shadow-soft xl:h-32 xl:w-32">
+                  <div className="flex h-24 w-24 items-center justify-center rounded-3xl border border-slate-200 bg-[#F8FAFC] p-4">
                     <Image
                       src={initialAssets.brand.isotipo}
                       alt="Grupo Tritech"
-                      width={110}
-                      height={110}
+                      width={96}
+                      height={96}
                       className="h-full w-full object-contain"
                     />
                   </div>
                   <Image
                     src={initialAssets.brand.anniversarySeal}
                     alt="50+ años"
-                    width={110}
-                    height={110}
-                    className="h-24 w-24 object-contain xl:h-28 xl:w-28"
+                    width={96}
+                    height={96}
+                    className="h-24 w-24 object-contain"
                   />
                 </div>
 
-                <span className="mt-7 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-sm font-extrabold uppercase tracking-wider text-[#1D4ED8]">
-                  <Sparkles className="h-4 w-4 text-[#D9232E]" />
-                  Lotería Digital Corporativa 3×3
-                </span>
-
-                <h1 className="mt-5 text-4xl font-black tracking-tight text-[#022C70] xl:text-6xl">
-                  ¡Bienvenidos!
-                </h1>
-                <p className="mt-4 text-xl font-medium leading-relaxed text-slate-600 xl:text-2xl">
-                  Escanea el código QR a tu derecha para obtener tu{" "}
-                  <strong className="text-[#022C70]">cartón 3×3 único</strong>.
-                  Comenzamos en unos momentos.
+                <p className="mt-6 text-sm font-semibold uppercase tracking-widest text-[#1D4ED8]">
+                  Ronda {meta.roundNumber} · {formatWinModeLabel(meta.winMode)}
                 </p>
 
-                <div className="mt-8 inline-flex items-center gap-3 rounded-2xl border border-slate-200 bg-[#F8FAFC] px-6 py-3">
-                  <Users className="h-6 w-6 text-[#1D4ED8]" />
-                  <span className="text-xl font-extrabold text-slate-900">
+                <h1 className="mt-2 text-4xl font-bold tracking-tight text-slate-900 xl:text-5xl">
+                  Escanea el QR para comenzar
+                </h1>
+                <p className="mt-3 text-lg text-slate-500 xl:text-xl">
+                  Cada participante recibe un cartón 3×3 único en su celular.
+                </p>
+
+                <div className="mt-7 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
+                  <Users className="h-5 w-5 text-[#022C70]" />
+                  <span className="text-lg font-semibold tabular-nums text-slate-900">
                     {playersCount}{" "}
-                    {playersCount === 1
-                      ? "participante listo"
-                      : "participantes listos"}
+                    {playersCount === 1 ? "conectado" : "conectados"}
                   </span>
                 </div>
               </motion.div>
             ) : (
               <motion.div
                 key={`active-card-${currentCard.id}-${calledCount}`}
-                initial={{ opacity: 0, scale: 0.84, y: 28 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.92, y: -20 }}
-                transition={{ type: "spring", stiffness: 260, damping: 22 }}
-                className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center"
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ type: "spring", stiffness: 320, damping: 28 }}
+                className="flex w-full max-w-2xl flex-col items-center text-center"
               >
-                {/* Turn & Catalog Badges */}
-                <div className="flex items-center gap-3">
-                  <span className="rounded-2xl bg-[#D9232E] px-5 py-2 text-lg font-black uppercase tracking-wider text-white shadow-sm xl:text-xl">
-                    Carta #{calledCount}
-                  </span>
-                  <span className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2 font-mono text-base font-bold text-slate-600 xl:text-lg">
-                    Figura #{String(currentCard.index).padStart(2, "0")}
-                  </span>
-                </div>
+                <span className="rounded-xl bg-[#D9232E] px-4 py-1.5 font-mono text-base font-bold tabular-nums text-white xl:text-lg">
+                  Carta #{calledCount}
+                </span>
 
-                {/* Giant High-Res 3D Artwork */}
                 <div className="my-6 flex h-56 w-56 items-center justify-center sm:h-64 sm:w-64 xl:h-80 xl:w-80 2xl:h-96 2xl:w-96">
                   <Image
                     src={currentCard.imagen}
@@ -447,37 +409,31 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     sizes="(min-width: 1280px) 384px, 256px"
                     priority
                     draggable={false}
-                    className="h-full w-full object-contain drop-shadow-md"
+                    className="h-full w-full object-contain drop-shadow-sm"
                   />
                 </div>
 
-                {/* Giant High-Contrast Card Name */}
-                <h1 className="text-4xl font-black tracking-tight text-[#022C70] sm:text-5xl xl:text-6xl 2xl:text-7xl">
+                <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl xl:text-6xl 2xl:text-7xl">
                   {currentCard.nombre}
                 </h1>
-
-                {currentCard.frase_grito && (
-                  <p className="mt-4 max-w-xl text-xl font-medium text-slate-500 xl:text-2xl">
-                    “{currentCard.frase_grito}”
-                  </p>
-                )}
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Compact Podium Footer inside Main Stage if winners exist */}
           {winnersList.length > 0 && (
-            <div className="absolute inset-x-6 bottom-5 z-10 flex flex-wrap items-center justify-center gap-3">
+            <div className="absolute inset-x-6 bottom-5 flex flex-wrap items-center justify-center gap-2.5">
               {winnersList.map((w) => (
                 <div
                   key={w.place}
-                  className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50/95 px-4 py-1.5 text-sm font-bold text-amber-950 shadow-sm backdrop-blur-sm"
+                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-soft"
                 >
-                  <Trophy className="h-4 w-4 text-amber-600" />
-                  <span>{formatPlaceLabel(w.place)}:</span>
-                  <span className="font-black">{w.playerName}</span>
-                  <span className="font-mono text-xs text-amber-700">
-                    ({formatCardNumber(w.cartonNumber)})
+                  <Trophy className="h-4 w-4 text-[#022C70]" />
+                  <span className="text-[#1D4ED8]">
+                    {formatPlaceLabel(w.place)}
+                  </span>
+                  <span>{w.playerName}</span>
+                  <span className="font-mono text-xs tabular-nums text-slate-400">
+                    {formatCardNumber(w.cartonNumber)}
                   </span>
                 </div>
               ))}
@@ -485,22 +441,20 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           )}
         </section>
 
-        {/* RIGHT 30%: Permanent QR Block + Recent Called Cards Strip */}
+        {/* RIGHT 30%: Permanent QR + Recent History */}
         <aside className="flex flex-col gap-4 lg:min-h-0">
-          {/* Always-Visible QR Card */}
-          <div className="shrink-0 rounded-3xl border border-slate-200/90 bg-white p-5 text-center shadow-soft">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8]">
-                <QrCode className="h-4 w-4" />
-                ¡Únete ahora!
+          <div className="shrink-0 rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-soft">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#022C70]">
+                Únete al juego
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-[#022C70]">
-                <Users className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                {playersCount} conectados
+              <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-slate-500">
+                <Users className="h-3.5 w-3.5" />
+                {playersCount}
               </span>
             </div>
 
-            <div className="mx-auto mt-3 inline-flex rounded-2xl border-2 border-blue-100 bg-white p-2 shadow-sm">
+            <div className="mx-auto mt-3 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
               <QRCodeSVG
                 value={joinUrl}
                 size={188}
@@ -512,31 +466,30 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               />
             </div>
 
-            <p className="mt-3 text-sm font-extrabold leading-snug text-slate-900">
+            <p className="mt-3 text-sm font-semibold text-slate-900">
               Escanea para obtener tu cartón 3×3
             </p>
-            <p className="mt-1 truncate font-mono text-[11px] font-medium text-slate-400">
+            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
               {joinUrl}
             </p>
           </div>
 
-          {/* Chronological Recent Called Cards Strip */}
-          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-4 shadow-soft lg:min-h-0">
+          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-soft lg:min-h-0">
             <div className="mb-3 flex shrink-0 items-center justify-between">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                Últimas Cartas Cantadas
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Historial
               </h2>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-600">
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
                 {recentCalledCards.length}
               </span>
             </div>
 
             {recentCalledCards.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs font-medium text-slate-400">
-                Aquí aparecerá el historial en vivo conforme salgan las cartas.
+              <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] p-4 text-center text-xs text-slate-400">
+                Sin cartas cantadas
               </div>
             ) : (
-              <div className="grid flex-1 auto-rows-max grid-cols-2 gap-2.5 overflow-y-auto pr-1">
+              <div className="grid flex-1 auto-rows-max grid-cols-2 gap-2 overflow-y-auto pr-1">
                 {recentCalledCards.map(({ cardId, turn, card }) => {
                   if (!card) return null;
                   const isLatest = cardId === meta.currentCardId;
@@ -544,23 +497,23 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     <div
                       key={`${cardId}-${turn}`}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-2xl border-2 p-2 transition",
+                        "flex items-center gap-2 rounded-xl border p-2",
                         isLatest
-                          ? "border-[#D9232E] bg-red-50/50 shadow-sm"
-                          : "border-slate-100 bg-slate-50/70"
+                          ? "border-[#D9232E] bg-red-50/40"
+                          : "border-slate-200/80 bg-[#F8FAFC]"
                       )}
                     >
-                      <CardVisual card={card} size="xs" className="h-10 w-10" />
+                      <CardVisual card={card} size="xs" className="h-9 w-9" />
                       <div className="min-w-0 flex-1">
                         <span
                           className={cn(
-                            "font-mono text-[10px] font-extrabold",
+                            "font-mono text-[10px] font-semibold tabular-nums",
                             isLatest ? "text-[#D9232E]" : "text-slate-400"
                           )}
                         >
                           #{turn}
                         </span>
-                        <p className="line-clamp-2 text-xs font-bold leading-tight text-slate-900">
+                        <p className="line-clamp-2 text-xs font-semibold leading-tight text-slate-800">
                           {card.nombre}
                         </p>
                       </div>
@@ -573,7 +526,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         </aside>
       </main>
 
-      {/* Discreet Auto-Hiding Floating Fullscreen & Voice Controls (zero admin links) */}
+      {/* Auto-Hiding Corner Fullscreen & Voice Controls */}
       <div
         className={cn(
           "fixed right-5 bottom-5 z-30 flex items-center gap-2 transition-opacity duration-300",
@@ -583,27 +536,22 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         <button
           type="button"
           onClick={() => setVoiceEnabled((prev) => !prev)}
-          title={
-            voiceEnabled
-              ? "Desactivar voz en proyector"
-              : "Activar locutor de voz en proyector"
-          }
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-bold shadow-lg backdrop-blur-md transition",
+            "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold shadow-card backdrop-blur-md transition",
             voiceEnabled
               ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
-              : "border-slate-200 bg-white/90 text-slate-700 hover:bg-white"
+              : "border-slate-200 bg-white/95 text-slate-700 hover:bg-white"
           )}
         >
           {voiceEnabled ? (
             <>
-              <Volume2 className="h-4 w-4" />
-              Voz ON
+              <Volume2 className="h-3.5 w-3.5" />
+              Voz
             </>
           ) : (
             <>
-              <VolumeX className="h-4 w-4" />
-              Voz OFF
+              <VolumeX className="h-3.5 w-3.5" />
+              Voz
             </>
           )}
         </button>
@@ -611,23 +559,23 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         <button
           type="button"
           onClick={toggleFullscreen}
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-4 py-2 text-xs font-bold text-[#022C70] shadow-lg backdrop-blur-md transition hover:bg-white"
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-4 py-2 text-xs font-semibold text-slate-900 shadow-card backdrop-blur-md transition hover:bg-white"
         >
           {isFullscreen ? (
             <>
-              <Minimize className="h-4 w-4" />
+              <Minimize className="h-3.5 w-3.5" />
               Salir
             </>
           ) : (
             <>
-              <Maximize className="h-4 w-4" />
-              Pantalla Completa
+              <Maximize className="h-3.5 w-3.5" />
+              Pantalla completa
             </>
           )}
         </button>
       </div>
 
-      {/* Giant Corporate Winner Celebration Overlay */}
+      {/* Corporate Winner Overlay */}
       <AnimatePresence>
         {activeCelebration && (
           <motion.div
@@ -635,42 +583,42 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setActiveCelebration(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#022C70]/80 p-6 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#022C70]/75 p-6 backdrop-blur-md"
           >
             <motion.div
-              initial={{ scale: 0.82, opacity: 0, y: 24 }}
+              initial={{ scale: 0.92, opacity: 0, y: 14 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 280, damping: 22 }}
-              className="w-full max-w-3xl overflow-hidden rounded-[2rem] border-2 border-white/20 bg-white text-center shadow-2xl"
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 320, damping: 28 }}
+              className="w-full max-w-3xl overflow-hidden rounded-[2rem] border border-slate-200 bg-white text-center shadow-2xl"
             >
-              <div className="h-2.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+              <div className="h-2 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
 
               <div className="px-10 py-12">
-                <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-3xl bg-gradient-to-br from-[#022C70] via-[#1D4ED8] to-[#15AE83] text-white shadow-xl">
-                  <Trophy className="h-12 w-12" />
+                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-[#022C70] text-white">
+                  <Trophy className="h-10 w-10" />
                 </div>
 
-                <span className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#D9232E] px-5 py-1.5 text-base font-black uppercase tracking-widest text-white">
-                  <Sparkles className="h-4 w-4" />
-                  ¡TENEMOS LOTERÍA!
-                </span>
-
-                <p className="mt-5 text-2xl font-extrabold uppercase tracking-wider text-[#1D4ED8]">
-                  {formatPlaceLabel(activeCelebration.place)} ·{" "}
-                  {formatWinModeLabel(activeCelebration.winMode)}
+                <p className="mt-6 text-sm font-bold uppercase tracking-[0.2em] text-[#D9232E]">
+                  ¡Tenemos Lotería!
                 </p>
 
-                <h2 className="mt-3 text-5xl font-black tracking-tight text-slate-900 sm:text-6xl">
+                <p className="mt-2 text-xl font-semibold text-[#1D4ED8]">
+                  {formatPlaceLabel(activeCelebration.place)} ·{" "}
+                  {formatWinModeLabel(activeCelebration.winMode)} · Ronda{" "}
+                  {activeCelebration.roundNumber || meta.roundNumber}
+                </p>
+
+                <h2 className="mt-4 text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl">
                   {activeCelebration.playerName}
                 </h2>
 
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                  <span className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-2 text-xl font-bold text-slate-700">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <span className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2 text-lg font-semibold text-slate-700">
                     {activeCelebration.department}
                   </span>
-                  <span className="rounded-2xl bg-[#022C70] px-5 py-2 font-mono text-xl font-black text-white">
-                    CARTÓN {formatCardNumber(activeCelebration.cartonNumber)}
+                  <span className="rounded-xl bg-[#022C70] px-4 py-2 font-mono text-lg font-bold tabular-nums text-white">
+                    Cartón {formatCardNumber(activeCelebration.cartonNumber)}
                   </span>
                 </div>
               </div>

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updatePlayerMarks } from "@/lib/dynamoRepository";
+import {
+  CardNotCalledError,
+  updatePlayerMarks,
+} from "@/lib/dynamoRepository";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +11,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as {
       gameId?: string;
       playerId?: string;
+      cardId?: string;
       markedIds?: string[];
     };
 
@@ -18,14 +22,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await updatePlayerMarks({
+    const result = await updatePlayerMarks({
       gameId: body.gameId,
       playerId: body.playerId,
+      cardId: body.cardId,
       markedIds: body.markedIds,
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, markedIds: result.markedIds });
   } catch (error) {
+    if (error instanceof CardNotCalledError) {
+      return NextResponse.json(
+        { error: "La carta aún no ha sido cantada" },
+        { status: 400 }
+      );
+    }
     console.error("[POST /api/game/mark]", error);
     return NextResponse.json(
       {

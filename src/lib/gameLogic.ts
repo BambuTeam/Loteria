@@ -2,7 +2,9 @@ import type {
   AuditCellEvaluation,
   AuditSummary,
   AuditVerdictLabel,
+  HistoricalWinnerItem,
   LoteriaCard,
+  PlayerItem,
   WinMode,
   WinnerEntry,
   WinnerPlace,
@@ -218,4 +220,28 @@ export function buildCardMap(
     map.set(card.id, card);
   }
   return map;
+}
+
+function normalizePersonKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Checks the cross-round persistent history (`EVENT#TRITECH_LOTERIA`) to detect
+ * if a player claiming Lotería has already won in a previous round.
+ */
+export function findPriorWinsForPlayer(
+  player: Pick<PlayerItem, "playerId" | "playerName">,
+  historicalWinners: readonly HistoricalWinnerItem[]
+): HistoricalWinnerItem[] {
+  const targetName = normalizePersonKey(player.playerName);
+  return historicalWinners.filter((w) => {
+    if (w.playerId === player.playerId) return true;
+    return targetName.length > 0 && normalizePersonKey(w.playerName) === targetName;
+  });
 }

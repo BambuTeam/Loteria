@@ -23,6 +23,7 @@ import { generateId, sanitizeName } from "@/lib/utils";
 import type {
   GameMetadataItem,
   GameStateResponse,
+  HistoricalWinnerItem,
   LoteriaCard,
   PlayerItem,
   SignatureItem,
@@ -33,6 +34,7 @@ import type {
 } from "@/types/game";
 
 const MAX_SIGNATURE_RETRIES = 40;
+export const EVENT_WINNERS_PK = "EVENT#TRITECH_LOTERIA" as const;
 
 export function gamePk(gameId: string): string {
   return `GAME#${gameId}`;
@@ -42,11 +44,6 @@ export function sanitizeGameId(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
 }
 
-/**
- * Wraps DynamoDBDocumentClient so any GetCommand / PutCommand / QueryCommand /
- * UpdateCommand / BatchWriteCommand that throws ResourceNotFoundException logs
- * the exact TABLE_NAME and AWS_REGION on the server and surfaces a clear message.
- */
 function getDynamoDocClient(): DynamoDBDocumentClient | null {
   const raw = getRawDynamoDocClient();
   if (!raw) return null;
@@ -81,11 +78,14 @@ export function getStorageMode(): StorageBackendMode {
 }
 
 // ============================================================================
-// In-Memory Single-Table Dev Fallback (when AWS creds aren't set locally yet)
-// Mirrors the exact PK / SK structure & ConditionExpression semantics of DynamoDB
+// In-Memory Single-Table Dev Fallback
 // ============================================================================
 
-type AnyTableItem = GameMetadataItem | PlayerItem | SignatureItem;
+type AnyTableItem =
+  | GameMetadataItem
+  | PlayerItem
+  | SignatureItem
+  | HistoricalWinnerItem;
 
 const globalForMem = globalThis as unknown as {
   __tritechSingleTableMem?: Map<string, Map<string, AnyTableItem>>;
@@ -109,7 +109,89 @@ function getMemPartition(pk: string): Map<string, AnyTableItem> {
 }
 
 // ============================================================================
-// Core Single-Table Operations (AWS DynamoDB primary + dev fallback)
+// Historical Winners (PK: EVENT#TRITECH_LOTERIA | SK: WINNER#${ts}#${playerId})
+// Never erased when resetting a game round.
+// ============================================================================
+
+export async function listHistoricalWinners(): Promise<HistoricalWinnerItem[]> {
+  const doc = getDynamoDocClient();
+  const winners: HistoricalWinnerItem[] = [];
+
+  if (doc) {
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ExpressionAttributeValues: {
+            ":pk": EVENT_WINNERS_PK,
+            ":prefix": "WINNER#",
+          },
+          ScanIndexForward: false, // newest first
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        winners.push(item as HistoricalWinnerItem);
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+  } else {
+    const partition = getMemTable().get(EVENT_WINNERS_PK);
+    if (partition) {
+      for (const [sk, item] of partition.entries()) {
+        if (sk.startsWith("WINNER#")) {
+          winners.push(item as HistoricalWinnerItem);
+        }
+      }
+    }
+    winners.sort((a, b) => b.wonAt.localeCompare(a.wonAt));
+  }
+
+  return winners;
+}
+
+export async function toggleHistoricalWinnerPrize(params: {
+  winnerSk: string;
+  prizeDelivered: boolean;
+}): Promise<HistoricalWinnerItem[]> {
+  const doc = getDynamoDocClient();
+  if (!params.winnerSk.startsWith("WINNER#")) {
+    throw new Error("Identificador de ganador histórico inválido.");
+  }
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: EVENT_WINNERS_PK, SK: params.winnerSk },
+        UpdateExpression: "SET prizeDelivered = :delivered",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":delivered": Boolean(params.prizeDelivered),
+        },
+      })
+    );
+  } else {
+    const partition = getMemTable().get(EVENT_WINNERS_PK);
+    const existing = partition?.get(params.winnerSk) as
+      | HistoricalWinnerItem
+      | undefined;
+    if (!existing) {
+      throw new Error("Ganador histórico no encontrado.");
+    }
+    partition!.set(params.winnerSk, {
+      ...existing,
+      prizeDelivered: Boolean(params.prizeDelivered),
+    });
+  }
+
+  return listHistoricalWinners();
+}
+
+// ============================================================================
+// Core Single-Table Operations
 // ============================================================================
 
 export async function getGameState(gameId: string): Promise<GameStateResponse> {
@@ -127,6 +209,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       metadata: null,
       players: [],
       claims: [],
+      historicalWinners: [],
       serverTime: Date.now(),
     };
   }
@@ -134,41 +217,48 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
   let metadata: GameMetadataItem | null = null;
   const players: PlayerItem[] = [];
 
-  if (doc) {
-    let lastKey: Record<string, unknown> | undefined;
-    do {
-      const res = await doc.send(
-        new QueryCommand({
-          TableName: TABLE_NAME,
-          KeyConditionExpression: "PK = :pk",
-          ExpressionAttributeValues: { ":pk": pk },
-          ExclusiveStartKey: lastKey,
-        })
-      );
+  const [_, historicalWinners] = await Promise.all([
+    (async () => {
+      if (doc) {
+        let lastKey: Record<string, unknown> | undefined;
+        do {
+          const res = await doc.send(
+            new QueryCommand({
+              TableName: TABLE_NAME,
+              KeyConditionExpression: "PK = :pk",
+              ExpressionAttributeValues: { ":pk": pk },
+              ExclusiveStartKey: lastKey,
+            })
+          );
 
-      for (const rawItem of res.Items ?? []) {
-        const sk = String(rawItem.SK ?? "");
-        if (sk === "METADATA") {
-          metadata = rawItem as GameMetadataItem;
-        } else if (sk.startsWith("PLAYER#")) {
-          players.push(rawItem as PlayerItem);
+          for (const rawItem of res.Items ?? []) {
+            const sk = String(rawItem.SK ?? "");
+            if (sk === "METADATA") {
+              metadata = rawItem as GameMetadataItem;
+            } else if (sk.startsWith("PLAYER#")) {
+              players.push(rawItem as PlayerItem);
+            }
+          }
+
+          lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+        } while (lastKey);
+      } else {
+        const partition = getMemTable().get(pk);
+        if (partition) {
+          for (const [sk, item] of partition.entries()) {
+            if (sk === "METADATA") {
+              metadata = item as GameMetadataItem;
+            } else if (sk.startsWith("PLAYER#")) {
+              players.push(item as PlayerItem);
+            }
+          }
         }
       }
+    })(),
+    listHistoricalWinners(),
+  ]);
 
-      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
-    } while (lastKey);
-  } else {
-    const partition = getMemTable().get(pk);
-    if (partition) {
-      for (const [sk, item] of partition.entries()) {
-        if (sk === "METADATA") {
-          metadata = item as GameMetadataItem;
-        } else if (sk.startsWith("PLAYER#")) {
-          players.push(item as PlayerItem);
-        }
-      }
-    }
-  }
+  void _;
 
   if (!metadata) {
     return {
@@ -178,9 +268,12 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       metadata: null,
       players: [],
       claims: [],
+      historicalWinners,
       serverTime: Date.now(),
     };
   }
+
+  const resolvedMeta = metadata as GameMetadataItem;
 
   players.sort((a, b) => a.cartonNumber - b.cartonNumber);
 
@@ -189,7 +282,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
     .sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0));
 
   const totalDeckCount =
-    metadata.calledCards.length + metadata.remainingDeck.length ||
+    resolvedMeta.calledCards.length + resolvedMeta.remainingDeck.length ||
     elementos.length;
 
   return {
@@ -197,29 +290,32 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
     gameId: cleanId,
     storageMode,
     metadata: {
-      gameId: metadata.gameId,
-      sessionId: metadata.sessionId,
-      activeRoundId: metadata.activeRoundId,
-      status: metadata.status,
-      winMode: metadata.winMode,
-      calledCards: metadata.calledCards ?? [],
-      remainingCount: (metadata.remainingDeck ?? []).length,
+      gameId: resolvedMeta.gameId,
+      sessionId: resolvedMeta.sessionId,
+      activeRoundId: resolvedMeta.activeRoundId,
+      roundNumber: Number(resolvedMeta.roundNumber ?? 1),
+      status: resolvedMeta.status,
+      winMode: resolvedMeta.winMode,
+      calledCards: resolvedMeta.calledCards ?? [],
+      remainingCount: (resolvedMeta.remainingDeck ?? []).length,
       totalDeckCount,
-      currentCardId: metadata.currentCardId ?? null,
-      winners: metadata.winners ?? {},
-      createdAt: metadata.createdAt,
-      updatedAt: metadata.updatedAt,
+      currentCardId: resolvedMeta.currentCardId ?? null,
+      winners: resolvedMeta.winners ?? {},
+      createdAt: resolvedMeta.createdAt,
+      updatedAt: resolvedMeta.updatedAt,
     },
     players,
     claims,
+    historicalWinners,
     serverTime: Date.now(),
   };
 }
 
 /**
  * CREATE_OR_RESET_GAME:
- * Initializes `PK: GAME#${gameId}, SK: METADATA` with freshly shuffled deck from /public/elementos
- * and cleans up previous PLAYER# and SIG# items (or keeps players if `keepPlayers === true`).
+ * Starts or resets a round under `PK: GAME#${gameId}`, incrementing `roundNumber`
+ * and clearing calledCards, remainingDeck, usedSignatures & players.
+ * NEVER touches `PK: EVENT#TRITECH_LOTERIA` historical winner records.
  */
 export async function createOrResetGame(params: {
   gameId: string;
@@ -243,7 +339,6 @@ export async function createOrResetGame(params: {
   const now = Date.now();
   const remainingDeck = fisherYatesShuffle(elementos.map((c) => c.id));
 
-  // Read existing metadata if preserving winMode or players
   let existingMeta: GameMetadataItem | null = null;
   if (doc) {
     const existing = await doc.send(
@@ -262,14 +357,19 @@ export async function createOrResetGame(params: {
     params.winMode ?? existingMeta?.winMode ?? "THREE_IN_A_ROW";
 
   const keepPlayers = Boolean(params.keepPlayers && existingMeta);
+  const nextRoundNumber = existingMeta
+    ? Number(existingMeta.roundNumber ?? 1) + 1
+    : 1;
 
   const newMeta: GameMetadataItem = {
     PK: pk,
     SK: "METADATA",
     entityType: "METADATA",
     gameId: cleanId,
-    sessionId: keepPlayers && existingMeta ? existingMeta.sessionId : generateId("ses"),
+    sessionId:
+      keepPlayers && existingMeta ? existingMeta.sessionId : generateId("ses"),
     activeRoundId: generateId("rnd"),
+    roundNumber: nextRoundNumber,
     status: "WAITING",
     winMode: nextWinMode,
     calledCards: [],
@@ -283,7 +383,6 @@ export async function createOrResetGame(params: {
   };
 
   if (doc) {
-    // Query all existing items in this game partition
     const existingItems: AnyTableItem[] = [];
     let lastKey: Record<string, unknown> | undefined;
     do {
@@ -300,7 +399,6 @@ export async function createOrResetGame(params: {
     } while (lastKey);
 
     if (keepPlayers) {
-      // Clear marks & claims on existing players while preserving their 3x3 boards
       const playerItems = existingItems.filter((i) =>
         i.SK.startsWith("PLAYER#")
       ) as PlayerItem[];
@@ -325,7 +423,6 @@ export async function createOrResetGame(params: {
         )
       );
     } else {
-      // Delete all previous PLAYER# and SIG# items in batches of 25
       const toDelete = existingItems.filter((i) => i.SK !== "METADATA");
       for (let i = 0; i < toDelete.length; i += 25) {
         const chunk = toDelete.slice(i, i + 25);
@@ -378,10 +475,6 @@ export async function createOrResetGame(params: {
   return getGameState(cleanId);
 }
 
-/**
- * SET_WIN_MODE:
- * Switches between `THREE_IN_A_ROW` and `FULL_CARD` in DynamoDB.
- */
 export async function setGameWinMode(
   gameId: string,
   winMode: WinMode
@@ -419,10 +512,6 @@ export async function setGameWinMode(
   return getGameState(cleanId);
 }
 
-/**
- * DRAW_CARD:
- * Pops the next card from `remainingDeck`, appends it to `calledCards`, and persists to DynamoDB.
- */
 export async function drawNextGameCard(gameId: string): Promise<{
   drawnCardId: string | null;
   state: GameStateResponse;
@@ -491,12 +580,6 @@ export async function drawNextGameCard(gameId: string): Promise<{
   return { drawnCardId: nextCardId, state: await getGameState(cleanId) };
 }
 
-/**
- * POST /api/game/join:
- * Generates a guaranteed 100% unique 3x3 carton using DynamoDB `PutCommand`
- * with `ConditionExpression: "attribute_not_exists(PK)"` on `SK: SIG#${signature}`.
- * Retries automatically with a fresh Fisher-Yates shuffle on `ConditionalCheckFailedException`.
- */
 export async function joinGameWithUniqueCarton(params: {
   gameId: string;
   playerName: string;
@@ -520,7 +603,6 @@ export async function joinGameWithUniqueCarton(params: {
   const pk = gamePk(cleanId);
   const now = Date.now();
 
-  // Verify game exists and is open
   let meta: GameMetadataItem | null = null;
   if (doc) {
     const res = await doc.send(
@@ -539,7 +621,7 @@ export async function joinGameWithUniqueCarton(params: {
     throw new Error("La partida no existe. Escanea el código QR oficial del evento.");
   }
   if (meta.status === "FINISHED") {
-    throw new Error("Esta ronda ya finalizó. Espera la siguiente partida.");
+    throw new Error("Esta ronda ya finalizó. Espera la siguiente ronda.");
   }
 
   const playerId = generateId("ply");
@@ -547,7 +629,6 @@ export async function joinGameWithUniqueCarton(params: {
   let reservedBoard: string[] | null = null;
   let reservedSignature: string | null = null;
 
-  // Atomic uniqueness reservation loop with `ConditionExpression: "attribute_not_exists(PK)"`
   for (let attempt = 0; attempt < MAX_SIGNATURE_RETRIES; attempt++) {
     const candidate = generateCandidateCarton(elementos);
     const sigSk = `SIG#${candidate.signature}`;
@@ -577,7 +658,7 @@ export async function joinGameWithUniqueCarton(params: {
       } catch (err) {
         const name = (err as { name?: string })?.name;
         if (name === "ConditionalCheckFailedException") {
-          continue; // Collision detected -> retry with new Fisher-Yates shuffle
+          continue;
         }
         throw err;
       }
@@ -598,7 +679,6 @@ export async function joinGameWithUniqueCarton(params: {
     throw new Error("No fue posible reservar un cartón único. Intenta nuevamente.");
   }
 
-  // Atomically increment sequential cartonNumber on METADATA
   let cartonNumber = 1;
   if (doc) {
     const counterRes = await doc.send(
@@ -668,21 +748,64 @@ export async function joinGameWithUniqueCarton(params: {
   };
 }
 
+export class CardNotCalledError extends Error {
+  constructor(message = "La carta aún no ha sido cantada") {
+    super(message);
+    this.name = "CardNotCalledError";
+  }
+}
+
 /**
  * POST /api/game/mark:
- * Persists the player's markedIds on `PK: GAME#${gameId}, SK: PLAYER#${playerId}`.
+ * Strictly verifies against `GAME#${gameId} / METADATA` in DynamoDB that the
+ * tapped `cardId` (and every ID in `markedIds`) is genuinely inside `calledCards`.
+ * Throws `CardNotCalledError` (HTTP 400) if any uncalled card is attempted.
  */
 export async function updatePlayerMarks(params: {
   gameId: string;
   playerId: string;
+  cardId?: string;
   markedIds: string[];
-}): Promise<void> {
+}): Promise<{ markedIds: string[] }> {
   const cleanId = sanitizeGameId(params.gameId);
   const pk = gamePk(cleanId);
   const sk = `PLAYER#${params.playerId}`;
   const uniqueMarks = Array.from(new Set(params.markedIds.map(String)));
   const now = Date.now();
   const doc = getDynamoDocClient();
+
+  let meta: GameMetadataItem | null = null;
+  if (doc) {
+    const metaRes = await doc.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+      })
+    );
+    meta = (metaRes.Item as GameMetadataItem) ?? null;
+  } else {
+    meta =
+      (getMemTable().get(pk)?.get("METADATA") as GameMetadataItem) ?? null;
+  }
+
+  if (!meta) {
+    throw new Error("La partida no existe.");
+  }
+
+  const calledSet = new Set(meta.calledCards ?? []);
+
+  // Strict server-side lock: reject if specific cardId or any markedId has not been called yet
+  if (params.cardId && uniqueMarks.includes(params.cardId)) {
+    if (!calledSet.has(params.cardId)) {
+      throw new CardNotCalledError("La carta aún no ha sido cantada");
+    }
+  }
+
+  for (const id of uniqueMarks) {
+    if (!calledSet.has(id)) {
+      throw new CardNotCalledError("La carta aún no ha sido cantada");
+    }
+  }
 
   if (doc) {
     await doc.send(
@@ -707,14 +830,10 @@ export async function updatePlayerMarks(params: {
       updatedAt: now,
     });
   }
+
+  return { markedIds: uniqueMarks };
 }
 
-/**
- * POST /api/game/claim:
- * Server-side anti-cheat validation when player presses "¡CANTAR LOTERÍA!":
- * Verifies BOTH that the player's marked cells satisfy the active `winMode` (`THREE_IN_A_ROW` or `FULL_CARD`)
- * AND that every winning cell actually appeared in `calledCards` in DynamoDB.
- */
 export async function submitAndValidateClaim(params: {
   gameId: string;
   playerId: string;
@@ -761,29 +880,25 @@ export async function submitAndValidateClaim(params: {
   if (!meta) throw new Error("La partida no existe.");
   if (!player) throw new Error("Cartón de jugador no encontrado.");
 
-  const finalMarkedIds = params.markedIds
-    ? Array.from(new Set(params.markedIds.filter((id) => player!.board.includes(id))))
-    : player.markedIds;
-
-  // Strict server-side validation:
-  // 1) All winning cells must genuinely be in `calledCards`
-  // 2) And for user honesty check, also verify marked cells match the winning line / full card
   const calledSet = new Set(meta.calledCards);
-  const markedSet = new Set(finalMarkedIds);
-  const bothCalledAndMarked = player.board.filter(
-    (id) => calledSet.has(id) && markedSet.has(id)
+  // Only allow marked IDs that are both on the player's board AND genuinely called
+  const candidateMarks = params.markedIds ?? player.markedIds;
+  const finalMarkedIds = Array.from(
+    new Set(
+      candidateMarks.filter(
+        (id) => player!.board.includes(id) && calledSet.has(id)
+      )
+    )
   );
 
-  // Audit strictly against server `calledCards` intersected with player's marks
   const audit = evaluatePlayerAudit({
     board: player.board,
     markedIds: finalMarkedIds,
-    calledCards: bothCalledAndMarked,
+    calledCards: finalMarkedIds,
     deck: elementos,
     winMode: meta.winMode,
   });
 
-  // Also compute pure server-only called audit to provide clear diagnostic reason
   const serverCalledAudit = evaluatePlayerAudit({
     board: player.board,
     markedIds: finalMarkedIds,
@@ -798,14 +913,13 @@ export async function submitAndValidateClaim(params: {
   if (!claimValid) {
     if (serverCalledAudit.isValidLoteria) {
       claimReason =
-        "Las cartas sí salieron en la tómbola, pero faltaron casillas por marcar en el cartón.";
+        "Las piezas ya salieron, pero faltaron casillas por marcar en el cartón.";
     } else if (meta.winMode === "THREE_IN_A_ROW") {
-      claimReason = `INVÁLIDO / FALTAN CARTAS POR SALIR — Ninguna línea de 3 tiene todas sus cartas cantadas (${serverCalledAudit.falseMarkCount} marcadas por error).`;
+      claimReason =
+        "Ninguna fila, columna ni diagonal tiene sus 3 piezas cantadas.";
     } else {
-      claimReason = `INVÁLIDO / FALTAN CARTAS POR SALIR — Faltan ${serverCalledAudit.invalidCount} de 9 cartas por salir para Cartón Lleno.`;
+      claimReason = `Faltan ${serverCalledAudit.invalidCount} de 9 piezas por salir para Cartón lleno.`;
     }
-  } else {
-    claimReason = audit.verdictLabel;
   }
 
   const updatedPlayer: PlayerItem = {
@@ -850,7 +964,8 @@ export async function submitAndValidateClaim(params: {
 
 /**
  * RESOLVE_CLAIM (Admin):
- * Approves a valid winner (assigns 1er, 2do, or 3er lugar on METADATA) OR rejects a false positive.
+ * When approved, saves winner to both current round METADATA AND persistent
+ * cross-round history (`PK: EVENT#TRITECH_LOTERIA`, `SK: WINNER#${ts}#${playerId}`).
  */
 export async function resolvePlayerClaim(params: {
   gameId: string;
@@ -896,6 +1011,8 @@ export async function resolvePlayerClaim(params: {
 
   if (params.decision === "approve") {
     const place: WinnerPlace = params.place ?? 1;
+    const roundNumber = Number(meta.roundNumber ?? 1);
+
     const winnerEntry: WinnerEntry = {
       place,
       playerId: player.playerId,
@@ -903,11 +1020,28 @@ export async function resolvePlayerClaim(params: {
       department: player.department,
       cartonNumber: player.cartonNumber,
       winMode: meta.winMode,
+      roundNumber,
       confirmedAt: now,
     };
     const nextWinners = {
       ...(meta.winners ?? {}),
       [String(place)]: winnerEntry,
+    };
+
+    const historicalRecord: HistoricalWinnerItem = {
+      PK: EVENT_WINNERS_PK,
+      SK: `WINNER#${now}#${player.playerId}`,
+      entityType: "HISTORICAL_WINNER",
+      playerId: player.playerId,
+      playerName: player.playerName,
+      department: player.department,
+      gameId: cleanId,
+      roundNumber,
+      winMode: meta.winMode,
+      cartonNumber: player.cartonNumber,
+      place,
+      wonAt: new Date(now).toISOString(),
+      prizeDelivered: false,
     };
 
     if (doc) {
@@ -936,6 +1070,12 @@ export async function resolvePlayerClaim(params: {
             },
           })
         ),
+        doc.send(
+          new PutCommand({
+            TableName: TABLE_NAME,
+            Item: historicalRecord,
+          })
+        ),
       ]);
     } else {
       const partition = getMemPartition(pk);
@@ -951,6 +1091,10 @@ export async function resolvePlayerClaim(params: {
         resolvedAt: now,
         updatedAt: now,
       });
+      getMemPartition(EVENT_WINNERS_PK).set(
+        historicalRecord.SK,
+        historicalRecord
+      );
     }
   } else {
     if (doc) {

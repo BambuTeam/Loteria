@@ -16,7 +16,7 @@ import {
   Monitor,
   PlayCircle,
   PlusCircle,
-  Sparkles,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -30,6 +30,7 @@ import { PlayersMonitor } from "@/components/admin/PlayersMonitor";
 import { QrAccessCard, QrAccessModal } from "@/components/admin/QrAccessModal";
 import { ResetGameModal } from "@/components/admin/ResetGameModal";
 import { RouletteCaller } from "@/components/admin/RouletteCaller";
+import { WinnersHistoryPanel } from "@/components/admin/WinnersHistoryPanel";
 import { useGamePolling } from "@/hooks/useRoomState";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { buildCardMap } from "@/lib/gameLogic";
@@ -45,12 +46,11 @@ import type {
   AssetsCatalogPayload,
   GameStateResponse,
   LoteriaCard,
-  PlayerItem,
   WinMode,
   WinnerPlace,
 } from "@/types/game";
 
-type AdminTab = "live" | "players" | "assets";
+type AdminTab = "live" | "players" | "winners" | "assets";
 
 const DEFAULT_GAME_ID = "tritech-2026";
 const ADMIN_PIN_SESSION_KEY = "tritech_control_admin_pin_v2";
@@ -74,7 +74,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const [draftGameId, setDraftGameId] = useState(DEFAULT_GAME_ID);
   const [deck, setDeck] = useState<LoteriaCard[]>(initialAssets.elementos);
 
-  // Server-verified PIN state
   const [pinChecked, setPinChecked] = useState(false);
   const [adminPin, setAdminPin] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
@@ -93,14 +92,12 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Roulette 1.5s shuffle animation + strict double-click draw lock
   const [isSpinning, setIsSpinning] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [spinPreviewCardId, setSpinPreviewCardId] = useState<string | null>(null);
   const spinTimersRef = useRef<number[]>([]);
   const isSpinningRef = useRef(false);
 
-  // Audit modal target
   const [auditedPlayerId, setAuditedPlayerId] = useState<string | null>(null);
   const seenPendingClaimKeysRef = useRef<Set<string>>(new Set());
 
@@ -118,7 +115,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
           setAdminPin(savedPin);
         }
       } catch {
-        // Ignore storage restrictions
+        // Ignore
       } finally {
         setPinChecked(true);
       }
@@ -134,7 +131,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     };
   }, []);
 
-  // Poll DynamoDB every 2 seconds once unlocked
   const {
     data: gameState,
     loading,
@@ -148,7 +144,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   });
 
   const callAdminApi = useCallback(
-    async <T = { ok: boolean; state?: GameStateResponse; drawnCardId?: string | null }>(
+    async <
+      T = { ok: boolean; state?: GameStateResponse; drawnCardId?: string | null },
+    >(
       payload: Record<string, unknown>,
       overridePin?: string
     ): Promise<T> => {
@@ -190,6 +188,10 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const meta = gameState?.exists ? gameState.metadata : null;
   const playersList = useMemo(() => gameState?.players ?? [], [gameState]);
   const pendingClaims = useMemo(() => gameState?.claims ?? [], [gameState]);
+  const historicalWinners = useMemo(
+    () => gameState?.historicalWinners ?? [],
+    [gameState]
+  );
 
   const winnersList = useMemo(
     () =>
@@ -199,7 +201,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     [meta]
   );
 
-  // Audio chime on new pending ¡LOTERÍA! claim
   useEffect(() => {
     let hasNew = false;
     for (const claim of pendingClaims) {
@@ -325,12 +326,13 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     const base =
       typeof window !== "undefined"
         ? window.location.origin
-        : originUrl || process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") || "";
+        : originUrl ||
+          process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") ||
+          "";
     const projectorUrl = `${base}/proyector?game=${encodeURIComponent(gameId)}`;
     window.open(projectorUrl, "_blank", "noopener,noreferrer");
   }, [gameId, originUrl]);
 
-  // Spacebar shortcut
   useEffect(() => {
     if (!adminPin || !meta) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -378,7 +380,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       if (res.state) replaceData(res.state);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "No se pudo cambiar la regla."
+        err instanceof Error ? err.message : "No se pudo cambiar el modo."
       );
     } finally {
       setActionBusy(false);
@@ -401,6 +403,28 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     if (decision === "approve") {
       fireWinnerConfetti("projector");
       playWinnerFanfare(soundEnabled);
+    }
+  };
+
+  const handleTogglePrizeDelivered = async (
+    winnerSk: string,
+    prizeDelivered: boolean
+  ) => {
+    setActionError(null);
+    try {
+      const res = await callAdminApi({
+        action: "TOGGLE_PRIZE_DELIVERED",
+        gameId,
+        winnerSk,
+        prizeDelivered,
+      });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo actualizar el estado del premio."
+      );
     }
   };
 
@@ -445,7 +469,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         window.sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, candidate);
       } catch {}
     } catch {
-      setPinError("PIN incorrecto. Verifica la variable ADMIN_PIN del servidor.");
+      setPinError("PIN incorrecto.");
     } finally {
       setPinVerifying(false);
     }
@@ -473,20 +497,19 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   if (!pinChecked) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-[#F8FAFC]">
-        <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
+        <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8]" />
       </main>
     );
   }
 
-  // Server-Verified PIN Gate
   if (!adminPin) {
     return (
       <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-        <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+        <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
         <div className="flex flex-1 items-center justify-center p-4">
           <form
             onSubmit={handleUnlock}
-            className="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white p-8 shadow-card"
+            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-8 shadow-card"
           >
             <div className="flex items-center justify-between">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -495,17 +518,16 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 alt="Grupo Tritech"
                 className="h-8 w-auto object-contain"
               />
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#022C70] text-white">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#022C70] text-white">
                 <Lock className="h-4 w-4" />
               </div>
             </div>
 
-            <h1 className="mt-6 text-xl font-extrabold text-slate-900">
-              Control Admin — Lotería 3×3
+            <h1 className="mt-6 text-xl font-bold text-slate-900">
+              Control de Partida
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Ingresa el PIN de servidor (`ADMIN_PIN`) para gestionar DynamoDB y
-              proyectar el QR del evento.
+              Ingresa el PIN de acceso para operar el evento.
             </p>
 
             <input
@@ -518,24 +540,24 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               placeholder="PIN de administrador"
               autoFocus
               disabled={pinVerifying}
-              className="mt-5 w-full rounded-2xl border border-slate-300 px-4 py-3.5 text-base font-medium text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              className="mt-5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
             />
             {pinError && (
-              <p className="mt-2 text-xs font-bold text-[#D9232E]">{pinError}</p>
+              <p className="mt-2 text-xs font-semibold text-[#D9232E]">{pinError}</p>
             )}
 
             <button
               type="submit"
               disabled={pinVerifying}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1D4ED8] py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#022C70] disabled:opacity-60"
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] py-3 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
             >
               {pinVerifying ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Validando PIN...
+                  Validando...
                 </>
               ) : (
-                "Desbloquear Panel"
+                "Entrar"
               )}
             </button>
           </form>
@@ -546,10 +568,10 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] pb-14">
-      <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
 
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+      {/* Minimalist Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2.5">
@@ -557,21 +579,18 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               <img
                 src={initialAssets.brand.officialLogo}
                 alt="Grupo Tritech"
-                className="h-8 w-auto object-contain"
+                className="h-7 w-auto object-contain"
               />
-              <div className="hidden h-6 w-px bg-slate-200 sm:block" />
+              <div className="hidden h-5 w-px bg-slate-200 sm:block" />
               <Image
                 src={initialAssets.brand.anniversarySeal}
                 alt="50+ años"
-                width={32}
-                height={32}
-                className="hidden h-8 w-8 object-contain sm:block"
+                width={28}
+                height={28}
+                className="hidden h-7 w-7 object-contain sm:block"
               />
             </div>
             <div className="hidden xl:flex items-center gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-[#022C70]">
-                Control 3×3 · FUCHS
-              </span>
               <ConnectionBadge
                 status={connectionStatus}
                 storageMode={gameState?.storageMode}
@@ -579,7 +598,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             </div>
           </div>
 
-          <nav className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-bold">
+          <nav className="inline-flex rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setTab("live")}
@@ -605,8 +624,24 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             >
               <Users className="h-3.5 w-3.5" />
               Jugadores
-              <span className="rounded-full bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1D4ED8]">
+              <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-700">
                 {playersList.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("winners")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition",
+                tab === "winners"
+                  ? "bg-white text-[#022C70] shadow-sm"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              Ganadores
+              <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-700">
+                {historicalWinners.length}
               </span>
             </button>
             <button
@@ -642,15 +677,11 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                   return next;
                 });
               }}
-              title={
-                voiceEnabled
-                  ? "Desactivar locutor de voz"
-                  : "Activar locutor de voz (es-MX)"
-              }
+              title={voiceEnabled ? "Silenciar voz" : "Activar voz"}
               className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition",
+                "inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition",
                 voiceEnabled
-                  ? "border-blue-200 bg-blue-50 text-[#1D4ED8] hover:bg-blue-100"
+                  ? "border-blue-200 bg-blue-50 text-[#1D4ED8]"
                   : "border-slate-200 bg-white text-slate-400 hover:text-slate-700"
               )}
             >
@@ -659,16 +690,14 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               ) : (
                 <MicOff className="h-3.5 w-3.5" />
               )}
-              <span className="hidden md:inline">
-                {voiceEnabled ? "Voz ON" : "Voz OFF"}
-              </span>
+              <span className="hidden md:inline">Voz</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSoundEnabled((prev) => !prev)}
-              title={soundEnabled ? "Silenciar efectos" : "Activar sonido"}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-[#022C70]"
+              title={soundEnabled ? "Silenciar efectos" : "Activar efectos"}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
             >
               {soundEnabled ? (
                 <Volume2 className="h-4 w-4" />
@@ -682,18 +711,18 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 <button
                   type="button"
                   onClick={handleOpenProjector}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1D4ED8]"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
                 >
                   <Monitor className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Abrir Pantalla Proyector</span>
                   <span className="sm:hidden">Proyector</span>
-                  <ExternalLink className="h-3 w-3 opacity-80" />
+                  <ExternalLink className="h-3 w-3 opacity-75" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsQrModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#D9232E] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#B91C1C]"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">QR</span>
@@ -704,8 +733,8 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             <button
               type="button"
               onClick={handleLockPanel}
-              title="Bloquear consola con PIN"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-slate-400 hover:text-slate-900"
+              title="Bloquear consola"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -715,51 +744,43 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
       <main className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
         {(actionError || pollError) && (
-          <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-[#D9232E]">
+          <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-[#D9232E]">
             {actionError || pollError}
           </div>
         )}
 
-        {/* Loading Initial State */}
         {loading && !gameState ? (
           <div className="flex flex-col items-center justify-center gap-3 rounded-3xl border border-slate-200 bg-white py-20 shadow-soft">
-            <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
-            <p className="text-sm font-medium text-slate-500">
-              Consultando DynamoDB para la partida `{gameId}`...
-            </p>
+            <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8]" />
+            <p className="text-sm text-slate-500">Cargando partida...</p>
           </div>
         ) : !meta ? (
-          /* 1-Click Game Creation / Activation Screen when no active game exists */
           <section className="mx-auto max-w-xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50 text-[#1D4ED8]">
-              <PlusCircle className="h-8 w-8" />
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-[#022C70]">
+              <PlusCircle className="h-7 w-7" />
             </div>
-            <h2 className="mt-4 text-2xl font-extrabold text-[#022C70]">
-              Activar Nueva Partida en DynamoDB
+            <h2 className="mt-4 text-xl font-bold text-slate-900">
+              Iniciar nueva partida
             </h2>
-            <p className="mt-2 text-sm text-slate-500">
-              La partida <strong className="font-mono text-slate-800">{gameId}</strong>{" "}
-              aún no existe en la tabla. Créala con un clic para habilitar el código
-              QR y que los asistentes puedan escanearlo de inmediato.
+            <p className="mt-1.5 text-sm text-slate-500">
+              Crea la partida <span className="font-mono font-semibold text-slate-800">{gameId}</span>{" "}
+              para generar el QR del evento.
             </p>
 
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-center">
+            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-center">
               <input
                 type="text"
                 value={draftGameId}
                 onChange={(e) => setDraftGameId(e.target.value)}
-                placeholder="Ej. tritech-2026"
-                className="rounded-xl border border-slate-300 px-4 py-3 text-center font-mono text-sm font-bold text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:w-48"
+                placeholder="tritech-2026"
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-center font-mono text-sm font-semibold text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:w-48"
               />
               <button
                 type="button"
-                onClick={() => {
-                  const code = generateShortGameCode();
-                  setDraftGameId(code);
-                }}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                onClick={() => setDraftGameId(generateShortGameCode())}
+                className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
-                Código corto (6 chars)
+                Generar código
               </button>
             </div>
 
@@ -773,14 +794,10 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     "THREE_IN_A_ROW"
                   )
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1D4ED8] px-6 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#022C70] disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
               >
-                {actionBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Sparkles className="h-4 w-4" />
-                )}
-                Crear Partida (Modo 3 en Línea)
+                {actionBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                Crear · Modo 3 en línea
               </button>
               <button
                 type="button"
@@ -791,79 +808,76 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     "FULL_CARD"
                   )
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[#022C70] bg-white px-5 py-3.5 text-sm font-extrabold text-[#022C70] transition hover:bg-blue-50 disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
               >
-                Crear Partida (Cartón Lleno)
+                Crear · Cartón lleno
               </button>
             </div>
           </section>
         ) : (
           <>
-            {/* Real-time Anti-Cheat Priority Alert Banner */}
             <LoteriaAlertBanner
               pendingClaims={pendingClaims}
               calledCards={meta.calledCards}
               deck={deck}
               winMode={meta.winMode}
+              historicalWinners={historicalWinners}
               onAuditClaim={(player) => setAuditedPlayerId(player.playerId)}
             />
 
-            {/* Dynamic WinMode Control Bar + Game ID Switcher */}
-            <section className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-soft md:flex-row md:items-center md:justify-between">
+            {/* Compact Rule Selector + Round & Game Switcher */}
+            <section className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-soft md:flex-row md:items-center md:justify-between">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  Regla Activa:
+                <span className="text-xs font-semibold text-slate-500">
+                  Regla de victoria
                 </span>
-                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-[#F8FAFC] p-1">
                   <button
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleChangeWinMode("THREE_IN_A_ROW")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition",
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
                       meta.winMode === "THREE_IN_A_ROW"
                         ? "bg-[#1D4ED8] text-white shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
                     )}
                   >
-                    <Minus className="h-3.5 w-3.5 rotate-[-45deg] stroke-[3]" />
-                    3 en Línea
+                    <Minus className="h-3.5 w-3.5 rotate-[-45deg] stroke-[2.5]" />
+                    3 en línea
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleChangeWinMode("FULL_CARD")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition",
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
                       meta.winMode === "FULL_CARD"
                         ? "bg-[#022C70] text-white shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
                     )}
                   >
                     <Grid3X3 className="h-3.5 w-3.5" />
-                    Cartón Lleno (9/9)
+                    Cartón lleno
                   </button>
                 </div>
               </div>
 
               <form onSubmit={handleSwitchGameId} className="flex items-center gap-2">
-                <label
-                  htmlFor="admin-game-id"
-                  className="text-xs font-bold text-slate-500"
-                >
-                  Partida:
-                </label>
+                <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-700">
+                  Ronda {meta.roundNumber}
+                </span>
                 <input
                   id="admin-game-id"
                   type="text"
                   value={draftGameId}
                   onChange={(e) => setDraftGameId(e.target.value)}
-                  className="w-36 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                  className="w-32 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
                 />
                 {draftGameId.trim() !== gameId && (
                   <button
                     type="submit"
-                    className="rounded-lg bg-[#022C70] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                    className="rounded-lg bg-[#022C70] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                   >
                     Ir
                   </button>
@@ -880,6 +894,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                       displayedCard={displayedCard}
                       isSpinning={isSpinning}
                       isDrawing={isDrawing}
+                      roundNumber={meta.roundNumber}
                       calledCount={meta.calledCards.length}
                       totalCount={meta.totalDeckCount}
                       remainingCount={meta.remainingCount}
@@ -934,6 +949,13 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               />
             )}
 
+            {tab === "winners" && (
+              <WinnersHistoryPanel
+                winners={historicalWinners}
+                onTogglePrizeDelivered={handleTogglePrizeDelivered}
+              />
+            )}
+
             {tab === "assets" && (
               <CatalogManager
                 deck={deck}
@@ -942,7 +964,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               />
             )}
 
-            {/* Modals */}
             <QrAccessModal
               isOpen={isQrModalOpen}
               onClose={() => setIsQrModalOpen(false)}
@@ -969,6 +990,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               deck={deck}
               winMode={meta.winMode}
               winners={meta.winners}
+              historicalWinners={historicalWinners}
               onResolveClaim={handleResolveClaim}
             />
           </>

@@ -129,8 +129,9 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
         session={session}
         deck={initialAssets.elementos}
         winMode={meta?.winMode ?? "THREE_IN_A_ROW"}
+        roundNumber={meta?.roundNumber ?? 1}
+        calledCards={meta?.calledCards ?? []}
         currentCardId={meta?.currentCardId ?? null}
-        calledCount={meta?.calledCards.length ?? 0}
         connectionStatus={connectionStatus}
         storageMode={gameState?.storageMode ?? "dynamodb"}
         hasPendingSync={hasPendingSync}
@@ -174,6 +175,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     <ExpressRegistration
       brand={initialAssets.brand}
       winMode={meta.winMode}
+      roundNumber={meta.roundNumber}
       playerName={playerName}
       department={department}
       onPlayerNameChange={setPlayerName}
