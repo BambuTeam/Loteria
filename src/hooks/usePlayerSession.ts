@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PollingStatus } from "@/components/ConnectionBadge";
 import {
+  getOrCreateDeviceId,
   loadPlayerSessionLocal,
   savePlayerSessionLocal,
 } from "@/lib/cartonGenerator";
@@ -176,6 +177,7 @@ export function usePlayerSession(params: {
       setIsRegistering(true);
 
       try {
+        const deviceId = getOrCreateDeviceId();
         const res = await fetch("/api/game/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -183,6 +185,7 @@ export function usePlayerSession(params: {
             gameId: effectiveGameId,
             playerName: playerName.trim(),
             department: department.trim() || "General",
+            deviceId,
           }),
         });
 

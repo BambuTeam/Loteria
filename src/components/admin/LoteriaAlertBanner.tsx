@@ -106,7 +106,7 @@ export function LoteriaAlertBanner({
 
                   {extraCount > 0 && (
                     <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-slate-700">
-                      +{extraCount} en espera
+                      1.º en cantar · +{extraCount} después
                     </span>
                   )}
                 </div>

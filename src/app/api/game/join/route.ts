@@ -9,11 +9,13 @@ export async function POST(request: NextRequest) {
       gameId?: string;
       playerName?: string;
       department?: string;
+      deviceId?: string;
     };
 
     const gameId = (body.gameId ?? "").trim();
     const playerName = (body.playerName ?? "").trim();
     const department = (body.department ?? "").trim() || "General";
+    const deviceId = (body.deviceId ?? "").trim();
 
     if (!gameId) {
       return NextResponse.json(
@@ -33,6 +35,7 @@ export async function POST(request: NextRequest) {
       gameId,
       playerName,
       department,
+      deviceId,
     });
 
     return NextResponse.json(

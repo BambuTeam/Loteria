@@ -142,6 +142,36 @@ export interface SignatureItem {
   createdAt: number;
 }
 
+/**
+ * Stored in DynamoDB:
+ * PK: `GAME#${gameId}` | SK: `LINE#${sorted3CardIdsJoined}`
+ * Reserves each of the 8 winning 3-in-a-row lines so two players never share a winning line.
+ */
+export interface LineSignatureItem {
+  PK: string;
+  SK: string;
+  entityType: "LINE_SIGNATURE";
+  gameId: string;
+  lineSignature: string;
+  playerId: string;
+  createdAt: number;
+}
+
+/**
+ * Stored in DynamoDB:
+ * PK: `GAME#${gameId}` | SK: `DEVICE#${deviceId}`
+ * Guarantees one unique carton per physical device per round.
+ */
+export interface DeviceLockItem {
+  PK: string;
+  SK: string;
+  entityType: "DEVICE_LOCK";
+  gameId: string;
+  deviceId: string;
+  playerId: string;
+  createdAt: number;
+}
+
 export type StorageBackendMode = "dynamodb" | "memory-dev";
 
 /** Shape returned by `GET /api/game/state?gameId=...` */

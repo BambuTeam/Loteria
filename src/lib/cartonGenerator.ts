@@ -2,10 +2,24 @@ import type { LoteriaCard, StoredPlayerSession } from "@/types/game";
 
 export const BOARD_SIZE = 9; // 3x3 rapid corporate format
 export const PLAYER_SESSION_STORAGE_KEY = "tritech_fuchs_loteria_dynamo_3x3_v1";
+export const PLAYER_DEVICE_ID_STORAGE_KEY = "tritech_fuchs_loteria_device_id_v1";
+
+/**
+ * All 8 winning 3-in-a-row line index triples on a 3x3 board.
+ */
+export const BOARD_WINNING_LINES: readonly (readonly [number, number, number])[] = [
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6],
+];
 
 /**
  * Unbiased Fisher-Yates shuffle using crypto.getRandomValues when available.
- * Guarantees uniform distribution and zero duplicate elements.
  */
 export function fisherYatesShuffle<T>(items: readonly T[]): T[] {
   const arr = [...items];
@@ -45,12 +59,25 @@ export function computeCanonicalSignature(cardIds: readonly string[]): string {
 }
 
 /**
- * Generates a single 3x3 carton candidate (9 unique cards) using Fisher-Yates.
+ * Extracts the 8 canonical sorted 3-card winning line signatures (`a__b__c`)
+ * for a given 9-card 3x3 board.
+ */
+export function computeBoardLineSignatures(boardIds: readonly string[]): string[] {
+  return BOARD_WINNING_LINES.map(([a, b, c]) =>
+    [boardIds[a], boardIds[b], boardIds[c]]
+      .sort((x, y) => x.localeCompare(y))
+      .join("__")
+  );
+}
+
+/**
+ * Generates a single 3x3 carton candidate (9 unique cards + 8 line signatures) using Fisher-Yates.
  */
 export function generateCandidateCarton(deck: readonly LoteriaCard[]): {
   grid: LoteriaCard[];
   board: string[];
   signature: string;
+  lineSignatures: string[];
 } {
   if (deck.length < BOARD_SIZE) {
     throw new Error(
@@ -61,12 +88,95 @@ export function generateCandidateCarton(deck: readonly LoteriaCard[]): {
   const grid = shuffledCards.slice(0, BOARD_SIZE);
   const board = grid.map((card) => card.id);
   const signature = computeCanonicalSignature(board);
-  return { grid, board, signature };
+  const lineSignatures = computeBoardLineSignatures(board);
+  return { grid, board, signature, lineSignatures };
+}
+
+/**
+ * Generates a 3x3 carton guaranteed to have:
+ * 1) A 100% unique 9-card canonical signature (never in `usedBoardSignatures`)
+ * 2) ZERO shared 3-in-a-row winning lines with any existing player (`strictDisjointLines: true`),
+ *    eliminating simultaneous tie winners in 3-in-a-row mode.
+ * If the room exceeds ~200+ simultaneous players where disjoint line space saturates,
+ * gracefully falls back to minimum-overlap while STILL strictly enforcing unique 9-card board.
+ */
+export function generateDisjointUniqueCarton(params: {
+  deck: readonly LoteriaCard[];
+  usedBoardSignatures: ReadonlySet<string>;
+  usedLineSignatures: ReadonlySet<string>;
+  maxDisjointAttempts?: number;
+}): {
+  grid: LoteriaCard[];
+  board: string[];
+  signature: string;
+  lineSignatures: string[];
+  strictDisjointLines: boolean;
+} {
+  const maxAttempts = params.maxDisjointAttempts ?? 2500;
+  let bestFallback: {
+    grid: LoteriaCard[];
+    board: string[];
+    signature: string;
+    lineSignatures: string[];
+    overlapCount: number;
+  } | null = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidate = generateCandidateCarton(params.deck);
+    if (params.usedBoardSignatures.has(candidate.signature)) {
+      continue;
+    }
+
+    let overlapCount = 0;
+    for (const lineSig of candidate.lineSignatures) {
+      if (params.usedLineSignatures.has(lineSig)) {
+        overlapCount++;
+      }
+    }
+
+    if (overlapCount === 0) {
+      return { ...candidate, strictDisjointLines: true };
+    }
+
+    if (!bestFallback || overlapCount < bestFallback.overlapCount) {
+      bestFallback = { ...candidate, overlapCount };
+    }
+  }
+
+  if (bestFallback) {
+    return {
+      grid: bestFallback.grid,
+      board: bestFallback.board,
+      signature: bestFallback.signature,
+      lineSignatures: bestFallback.lineSignatures,
+      strictDisjointLines: false,
+    };
+  }
+
+  throw new Error(
+    "No se pudo generar un cartón 3×3 único sin duplicados en esta ronda."
+  );
 }
 
 // ============================================================================
-// Mobile localStorage Persistence Helpers
+// Mobile localStorage Persistence & Device Identity Helpers
 // ============================================================================
+
+export function getOrCreateDeviceId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const existing = window.localStorage.getItem(PLAYER_DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const fresh =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `dev_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+        : `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(PLAYER_DEVICE_ID_STORAGE_KEY, fresh);
+    return fresh;
+  } catch {
+    return "";
+  }
+}
 
 export function loadPlayerSessionLocal(
   expectedGameId?: string | null

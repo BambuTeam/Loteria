@@ -17,9 +17,8 @@ import {
   evaluatePlayerAudit,
   findPriorWinsForPlayer,
   formatWinModeLabel,
-  getNextAvailablePlace,
 } from "@/lib/gameLogic";
-import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
+import { cn, formatCardNumber } from "@/lib/utils";
 import type {
   HistoricalWinnerItem,
   LoteriaCard,
@@ -56,15 +55,7 @@ export function AuditModal({
   historicalWinners,
   onResolveClaim,
 }: AuditModalProps) {
-  const nextPlace = useMemo(() => getNextAvailablePlace(winners), [winners]);
-  const [selectedPlace, setSelectedPlace] = useState<WinnerPlace>(nextPlace ?? 1);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (nextPlace) {
-      setSelectedPlace(nextPlace);
-    }
-  }, [nextPlace, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -91,11 +82,6 @@ export function AuditModal({
     [player, historicalWinners]
   );
 
-  const takenPlaces = useMemo(
-    () => new Set(Object.values(winners).map((w) => w.place)),
-    [winners]
-  );
-
   const alreadyWon = useMemo(() => {
     if (!player) return null;
     return (
@@ -111,7 +97,7 @@ export function AuditModal({
     if (!player || !audit?.isValidLoteria) return;
     setIsSubmitting(true);
     try {
-      await onResolveClaim(player.playerId, "approve", selectedPlace);
+      await onResolveClaim(player.playerId, "approve", 1);
       onClose();
     } finally {
       setIsSubmitting(false);
@@ -374,41 +360,18 @@ export function AuditModal({
                   </div>
 
                   {isPendingClaim && audit.isValidLoteria && !alreadyWon && (
-                    <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                        Lugar en esta ronda
-                      </p>
-                      <div className="mt-2 grid grid-cols-3 gap-2">
-                        {([1, 2, 3] as WinnerPlace[]).map((place) => {
-                          const isTaken = takenPlaces.has(place);
-                          const isSelected = selectedPlace === place;
-                          return (
-                            <button
-                              key={place}
-                              type="button"
-                              disabled={isTaken}
-                              onClick={() => setSelectedPlace(place)}
-                              className={cn(
-                                "rounded-xl border px-3 py-2 text-xs font-semibold transition",
-                                isTaken
-                                  ? "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400 line-through"
-                                  : isSelected
-                                    ? "border-[#022C70] bg-[#022C70] text-white"
-                                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
-                              )}
-                            >
-                              {formatPlaceLabel(place)}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5 text-xs text-slate-600">
+                      Al confirmar, este jugador queda como{" "}
+                      <strong className="text-slate-900">
+                        ganador único de la ronda
+                      </strong>{" "}
+                      y se archiva en el historial de premios.
                     </div>
                   )}
 
                   {alreadyWon && (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-700">
-                      Confirmado como <strong>{formatPlaceLabel(alreadyWon.place)}</strong>{" "}
-                      en esta ronda.
+                      Confirmado como ganador único de esta ronda.
                     </div>
                   )}
                 </div>
@@ -416,7 +379,7 @@ export function AuditModal({
                 <div className="mt-6 flex flex-col gap-2 border-t border-slate-100 pt-4">
                   {isPendingClaim ? (
                     <>
-                      {audit.isValidLoteria && !alreadyWon && nextPlace && (
+                      {audit.isValidLoteria && !alreadyWon && Object.keys(winners).length === 0 && (
                         <button
                           type="button"
                           onClick={handleConfirm}
@@ -426,7 +389,7 @@ export function AuditModal({
                           <Award className="h-4 w-4" />
                           {isSubmitting
                             ? "Confirmando..."
-                            : `Confirmar ganador (${formatPlaceLabel(selectedPlace)})`}
+                            : "Confirmar ganador único"}
                         </button>
                       )}
 

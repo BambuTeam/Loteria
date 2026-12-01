@@ -4,13 +4,14 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { scanLocalAssets } from "@/lib/assetsScanner";
 import {
   BOARD_SIZE,
   fisherYatesShuffle,
-  generateCandidateCarton,
+  generateDisjointUniqueCarton,
 } from "@/lib/cartonGenerator";
 import {
   AWS_REGION,
@@ -21,9 +22,11 @@ import {
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
 import { generateId, sanitizeName } from "@/lib/utils";
 import type {
+  DeviceLockItem,
   GameMetadataItem,
   GameStateResponse,
   HistoricalWinnerItem,
+  LineSignatureItem,
   LoteriaCard,
   PlayerItem,
   SignatureItem,
@@ -33,7 +36,7 @@ import type {
   WinnerPlace,
 } from "@/types/game";
 
-const MAX_SIGNATURE_RETRIES = 40;
+const MAX_TX_RETRIES = 15;
 export const EVENT_WINNERS_PK = "EVENT#TRITECH_LOTERIA" as const;
 
 export function gamePk(gameId: string): string {
@@ -85,6 +88,8 @@ type AnyTableItem =
   | GameMetadataItem
   | PlayerItem
   | SignatureItem
+  | LineSignatureItem
+  | DeviceLockItem
   | HistoricalWinnerItem;
 
 const globalForMem = globalThis as unknown as {
@@ -580,10 +585,59 @@ export async function drawNextGameCard(gameId: string): Promise<{
   return { drawnCardId: nextCardId, state: await getGameState(cleanId) };
 }
 
+async function loadUsedSignaturesAndLines(
+  doc: DynamoDBDocumentClient | null,
+  pk: string
+): Promise<{
+  usedBoardSignatures: Set<string>;
+  usedLineSignatures: Set<string>;
+}> {
+  const usedBoardSignatures = new Set<string>();
+  const usedLineSignatures = new Set<string>();
+
+  if (doc) {
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk",
+          ProjectionExpression: "SK",
+          ExpressionAttributeValues: { ":pk": pk },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const sk = String(item.SK ?? "");
+        if (sk.startsWith("SIG#")) {
+          usedBoardSignatures.add(sk.slice(4));
+        } else if (sk.startsWith("LINE#")) {
+          usedLineSignatures.add(sk.slice(5));
+        }
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+  } else {
+    const partition = getMemTable().get(pk);
+    if (partition) {
+      for (const sk of partition.keys()) {
+        if (sk.startsWith("SIG#")) {
+          usedBoardSignatures.add(sk.slice(4));
+        } else if (sk.startsWith("LINE#")) {
+          usedLineSignatures.add(sk.slice(5));
+        }
+      }
+    }
+  }
+
+  return { usedBoardSignatures, usedLineSignatures };
+}
+
 export async function joinGameWithUniqueCarton(params: {
   gameId: string;
   playerName: string;
   department?: string;
+  deviceId?: string;
 }): Promise<{
   player: PlayerItem;
   sessionId: string;
@@ -592,6 +646,10 @@ export async function joinGameWithUniqueCarton(params: {
   const cleanId = sanitizeGameId(params.gameId);
   const playerName = sanitizeName(params.playerName);
   const department = sanitizeName(params.department ?? "") || "General";
+  const cleanDeviceId = (params.deviceId ?? "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 48);
 
   if (!cleanId) throw new Error("Código de partida inválido.");
   if (!playerName) {
@@ -620,6 +678,47 @@ export async function joinGameWithUniqueCarton(params: {
   if (!meta) {
     throw new Error("La partida no existe. Escanea el código QR oficial del evento.");
   }
+
+  // Layer 3: Check if this physical device already owns a carton in this round
+  const findExistingDevicePlayer = async (): Promise<PlayerItem | null> => {
+    if (!cleanDeviceId) return null;
+    const deviceSk = `DEVICE#${cleanDeviceId}`;
+    let lock: DeviceLockItem | null = null;
+    if (doc) {
+      const lockRes = await doc.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: deviceSk },
+        })
+      );
+      lock = (lockRes.Item as DeviceLockItem) ?? null;
+    } else {
+      lock = (getMemTable().get(pk)?.get(deviceSk) as DeviceLockItem) ?? null;
+    }
+    if (!lock?.playerId) return null;
+
+    const playerSk = `PLAYER#${lock.playerId}`;
+    if (doc) {
+      const pRes = await doc.send(
+        new GetCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: playerSk },
+        })
+      );
+      return (pRes.Item as PlayerItem) ?? null;
+    }
+    return (getMemTable().get(pk)?.get(playerSk) as PlayerItem) ?? null;
+  };
+
+  const alreadyJoined = await findExistingDevicePlayer();
+  if (alreadyJoined) {
+    return {
+      player: alreadyJoined,
+      sessionId: meta.sessionId,
+      activeRoundId: meta.activeRoundId,
+    };
+  }
+
   if (meta.status === "FINISHED") {
     throw new Error("Esta ronda ya finalizó. Espera la siguiente ronda.");
   }
@@ -629,8 +728,19 @@ export async function joinGameWithUniqueCarton(params: {
   let reservedBoard: string[] | null = null;
   let reservedSignature: string | null = null;
 
-  for (let attempt = 0; attempt < MAX_SIGNATURE_RETRIES; attempt++) {
-    const candidate = generateCandidateCarton(elementos);
+  // Layers 1 + 2 + 3: Atomically reserve 1 unique 9-card board (SIG#),
+  // all 8 unique 3-in-a-row winning lines (LINE#), and the device lock (DEVICE#)
+  // in a single DynamoDB TransactWriteCommand.
+  for (let attempt = 0; attempt < MAX_TX_RETRIES; attempt++) {
+    const { usedBoardSignatures, usedLineSignatures } =
+      await loadUsedSignaturesAndLines(doc, pk);
+
+    const candidate = generateDisjointUniqueCarton({
+      deck: elementos,
+      usedBoardSignatures,
+      usedLineSignatures,
+    });
+
     const sigSk = `SIG#${candidate.signature}`;
     const sigItem: SignatureItem = {
       PK: pk,
@@ -642,13 +752,66 @@ export async function joinGameWithUniqueCarton(params: {
       createdAt: now,
     };
 
+    const lineItems: LineSignatureItem[] = candidate.strictDisjointLines
+      ? candidate.lineSignatures.map((lineSig) => ({
+          PK: pk,
+          SK: `LINE#${lineSig}`,
+          entityType: "LINE_SIGNATURE",
+          gameId: cleanId,
+          lineSignature: lineSig,
+          playerId,
+          createdAt: now,
+        }))
+      : [];
+
+    const deviceItem: DeviceLockItem | null = cleanDeviceId
+      ? {
+          PK: pk,
+          SK: `DEVICE#${cleanDeviceId}`,
+          entityType: "DEVICE_LOCK",
+          gameId: cleanId,
+          deviceId: cleanDeviceId,
+          playerId,
+          createdAt: now,
+        }
+      : null;
+
     if (doc) {
-      try {
-        await doc.send(
-          new PutCommand({
+      const transactItems = [
+        {
+          Put: {
             TableName: TABLE_NAME,
             Item: sigItem,
-            ConditionExpression: "attribute_not_exists(PK)",
+            ConditionExpression:
+              "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+          },
+        },
+        ...lineItems.map((lineItem) => ({
+          Put: {
+            TableName: TABLE_NAME,
+            Item: lineItem,
+            ConditionExpression:
+              "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+          },
+        })),
+        ...(deviceItem
+          ? [
+              {
+                Put: {
+                  TableName: TABLE_NAME,
+                  Item: deviceItem,
+                  ConditionExpression:
+                    "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+                },
+              },
+            ]
+          : []),
+      ];
+
+      try {
+        await doc.send(
+          new TransactWriteCommand({
+            TransactItems: transactItems,
           })
         );
         reservedGrid = candidate.grid;
@@ -657,17 +820,41 @@ export async function joinGameWithUniqueCarton(params: {
         break;
       } catch (err) {
         const name = (err as { name?: string })?.name;
-        if (name === "ConditionalCheckFailedException") {
-          continue;
+        if (
+          name === "TransactionCanceledException" ||
+          name === "ConditionalCheckFailedException"
+        ) {
+          // Check if concurrent double-tap from same device already succeeded
+          const concurrentSelf = await findExistingDevicePlayer();
+          if (concurrentSelf) {
+            return {
+              player: concurrentSelf,
+              sessionId: meta.sessionId,
+              activeRoundId: meta.activeRoundId,
+            };
+          }
+          continue; // Board or line collided concurrently -> refresh & retry
         }
         throw err;
       }
     } else {
       const partition = getMemPartition(pk);
-      if (partition.has(sigSk)) {
+      if (partition.has(sigSk)) continue;
+      if (lineItems.some((l) => partition.has(l.SK))) continue;
+      if (deviceItem && partition.has(deviceItem.SK)) {
+        const concurrentSelf = await findExistingDevicePlayer();
+        if (concurrentSelf) {
+          return {
+            player: concurrentSelf,
+            sessionId: meta.sessionId,
+            activeRoundId: meta.activeRoundId,
+          };
+        }
         continue;
       }
       partition.set(sigSk, sigItem);
+      for (const l of lineItems) partition.set(l.SK, l);
+      if (deviceItem) partition.set(deviceItem.SK, deviceItem);
       reservedGrid = candidate.grid;
       reservedBoard = candidate.board;
       reservedSignature = candidate.signature;
@@ -676,7 +863,9 @@ export async function joinGameWithUniqueCarton(params: {
   }
 
   if (!reservedGrid || !reservedBoard || !reservedSignature) {
-    throw new Error("No fue posible reservar un cartón único. Intenta nuevamente.");
+    throw new Error(
+      "No fue posible reservar un cartón único sin líneas repetidas. Intenta nuevamente."
+    );
   }
 
   let cartonNumber = 1;
@@ -1010,7 +1199,14 @@ export async function resolvePlayerClaim(params: {
   }
 
   if (params.decision === "approve") {
-    const place: WinnerPlace = params.place ?? 1;
+    const existingWinners = Object.values(meta.winners ?? {});
+    if (existingWinners.length > 0) {
+      throw new Error(
+        `Esta ronda ya tiene ganador único (${existingWinners[0].playerName}). Inicia una nueva ronda para continuar.`
+      );
+    }
+
+    const place: WinnerPlace = 1;
     const roundNumber = Number(meta.roundNumber ?? 1);
 
     const winnerEntry: WinnerEntry = {
@@ -1024,8 +1220,7 @@ export async function resolvePlayerClaim(params: {
       confirmedAt: now,
     };
     const nextWinners = {
-      ...(meta.winners ?? {}),
-      [String(place)]: winnerEntry,
+      "1": winnerEntry,
     };
 
     const historicalRecord: HistoricalWinnerItem = {
@@ -1045,14 +1240,42 @@ export async function resolvePlayerClaim(params: {
     };
 
     if (doc) {
+      // Find any other pending claims in this round and close them so strictly 1 winner exists
+      const otherPendingPlayers: PlayerItem[] = [];
+      let lastKey: Record<string, unknown> | undefined;
+      do {
+        const res = await doc.send(
+          new QueryCommand({
+            TableName: TABLE_NAME,
+            KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+            ExpressionAttributeValues: { ":pk": pk, ":prefix": "PLAYER#" },
+            ExclusiveStartKey: lastKey,
+          })
+        );
+        for (const item of res.Items ?? []) {
+          const p = item as PlayerItem;
+          if (
+            p.playerId !== player.playerId &&
+            p.hasClaimedLoteria &&
+            p.claimStatus === "pending"
+          ) {
+            otherPendingPlayers.push(p);
+          }
+        }
+        lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+      } while (lastKey);
+
       await Promise.all([
         doc.send(
           new UpdateCommand({
             TableName: TABLE_NAME,
             Key: { PK: pk, SK: "METADATA" },
-            UpdateExpression: "SET winners = :w, updatedAt = :now",
+            UpdateExpression:
+              "SET winners = :w, #st = :finished, updatedAt = :now",
+            ExpressionAttributeNames: { "#st": "status" },
             ExpressionAttributeValues: {
               ":w": nextWinners,
+              ":finished": "FINISHED",
               ":now": now,
             },
           })
@@ -1076,11 +1299,27 @@ export async function resolvePlayerClaim(params: {
             Item: historicalRecord,
           })
         ),
+        ...otherPendingPlayers.map((other) =>
+          doc.send(
+            new UpdateCommand({
+              TableName: TABLE_NAME,
+              Key: { PK: pk, SK: other.SK },
+              UpdateExpression:
+                "SET hasClaimedLoteria = :f, claimStatus = :rejected, resolvedAt = :now, updatedAt = :now",
+              ExpressionAttributeValues: {
+                ":f": false,
+                ":rejected": "rejected",
+                ":now": now,
+              },
+            })
+          )
+        ),
       ]);
     } else {
       const partition = getMemPartition(pk);
       partition.set("METADATA", {
         ...meta,
+        status: "FINISHED",
         winners: nextWinners,
         updatedAt: now,
       });
@@ -1091,6 +1330,20 @@ export async function resolvePlayerClaim(params: {
         resolvedAt: now,
         updatedAt: now,
       });
+      for (const [itemSk, item] of partition.entries()) {
+        if (itemSk.startsWith("PLAYER#") && itemSk !== sk) {
+          const other = item as PlayerItem;
+          if (other.hasClaimedLoteria && other.claimStatus === "pending") {
+            partition.set(itemSk, {
+              ...other,
+              hasClaimedLoteria: false,
+              claimStatus: "rejected",
+              resolvedAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+      }
       getMemPartition(EVENT_WINNERS_PK).set(
         historicalRecord.SK,
         historicalRecord
