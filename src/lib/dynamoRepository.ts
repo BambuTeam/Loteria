@@ -500,7 +500,7 @@ export async function drawNextGameCard(gameId: string): Promise<{
 export async function joinGameWithUniqueCarton(params: {
   gameId: string;
   playerName: string;
-  department: string;
+  department?: string;
 }): Promise<{
   player: PlayerItem;
   sessionId: string;
@@ -508,11 +508,11 @@ export async function joinGameWithUniqueCarton(params: {
 }> {
   const cleanId = sanitizeGameId(params.gameId);
   const playerName = sanitizeName(params.playerName);
-  const department = sanitizeName(params.department);
+  const department = sanitizeName(params.department ?? "") || "General";
 
   if (!cleanId) throw new Error("Código de partida inválido.");
-  if (!playerName || !department) {
-    throw new Error("Ingresa tu nombre completo y área/departamento.");
+  if (!playerName) {
+    throw new Error("Ingresa tu nombre completo para continuar.");
   }
 
   const { elementos } = scanLocalAssets();

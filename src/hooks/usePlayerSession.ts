@@ -17,9 +17,11 @@ export function usePlayerSession(params: {
   gameState: GameStateResponse | null;
   gameId: string | null;
   connectionStatus: PollingStatus;
+  onPlayerJoined: (player: PlayerItem) => void;
   onRefreshState: () => Promise<void>;
 }) {
-  const { gameState, gameId, connectionStatus, onRefreshState } = params;
+  const { gameState, gameId, connectionStatus, onPlayerJoined, onRefreshState } =
+    params;
   const [session, setSession] = useState<StoredPlayerSession | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
@@ -31,35 +33,60 @@ export function usePlayerSession(params: {
   );
 
   const pendingMarksRef = useRef<string[] | null>(null);
+  const isRegisteringRef = useRef(false);
+  // Grace window right after joining so an in-flight stale poll NEVER wipes the new carton
+  const justJoinedUntilRef = useRef<number>(0);
 
   // Hydrate persisted mobile session strictly on client
   useEffect(() => {
-    setSession(loadPlayerSessionLocal(gameId));
+    const saved = loadPlayerSessionLocal(gameId);
+    setSession((prev) => {
+      // Never overwrite an active in-memory session for the same gameId
+      if (prev && (!gameId || prev.gameId === gameId)) return prev;
+      return saved;
+    });
     setSessionLoaded(true);
   }, [gameId]);
 
   const effectiveGameId = gameId ?? session?.gameId ?? null;
 
-  // Locate server copy of this player inside polled state
   const serverPlayer = useMemo<PlayerItem | null>(() => {
     if (!gameState?.exists || !session) return null;
     return gameState.players.find((p) => p.playerId === session.playerId) ?? null;
   }, [gameState, session]);
 
-  // Synchronize session with full resets, round resets, and pending offline marks
+  // Synchronize existing player carton with full resets, round resets, and DynamoDB marks
   useEffect(() => {
-    if (!gameState || !session || !effectiveGameId) return;
+    // Never touch anything while registration is in progress or user doesn't have a carton yet
+    if (isRegisteringRef.current || !gameState || !session || !effectiveGameId) {
+      return;
+    }
     if (session.gameId !== effectiveGameId) return;
 
     const meta = gameState.metadata;
+    const withinJoinGrace = Date.now() < justJoinedUntilRef.current;
 
-    // 1. Game deleted or full reset wiped players
-    if (
-      !gameState.exists ||
-      !meta ||
-      session.sessionId !== meta.sessionId ||
-      (connectionStatus === "connected" && !serverPlayer)
-    ) {
+    // 1. Authoritative full reset (sessionId changed) or game deleted
+    if (!gameState.exists || !meta) {
+      if (!withinJoinGrace) {
+        setSession(null);
+        savePlayerSessionLocal(null);
+        setHasPendingSync(false);
+        pendingMarksRef.current = null;
+      }
+      return;
+    }
+
+    if (session.sessionId && meta.sessionId && session.sessionId !== meta.sessionId) {
+      setSession(null);
+      savePlayerSessionLocal(null);
+      setHasPendingSync(false);
+      pendingMarksRef.current = null;
+      return;
+    }
+
+    // Only expire missing player AFTER the join grace window has passed
+    if (connectionStatus === "connected" && !serverPlayer && !withinJoinGrace) {
       setSession(null);
       savePlayerSessionLocal(null);
       setHasPendingSync(false);
@@ -68,7 +95,11 @@ export function usePlayerSession(params: {
     }
 
     // 2. Quick round reset: keep exact same 3x3 carton, clear marks
-    if (session.activeRoundId !== meta.activeRoundId) {
+    if (
+      session.activeRoundId &&
+      meta.activeRoundId &&
+      session.activeRoundId !== meta.activeRoundId
+    ) {
       const cleared: StoredPlayerSession = {
         ...session,
         activeRoundId: meta.activeRoundId,
@@ -83,7 +114,7 @@ export function usePlayerSession(params: {
       return;
     }
 
-    // 3. Flush queued marks on reconnect, OR hydrate marks/grid from DynamoDB if local was behind
+    // 3. Flush queued marks on reconnect, OR recover marks from DynamoDB on re-scan
     if (connectionStatus === "connected") {
       if (pendingMarksRef.current) {
         const toSync = pendingMarksRef.current;
@@ -105,7 +136,6 @@ export function usePlayerSession(params: {
             pendingMarksRef.current = toSync;
           });
       } else if (serverPlayer && !hasPendingSync) {
-        // Reconcile marks from DynamoDB when player re-opens Safari/Chrome or re-scans QR
         const serverMarks = serverPlayer.markedIds ?? [];
         const localKey = [...session.markedIds].sort().join(",");
         const serverKey = [...serverMarks].sort().join(",");
@@ -139,36 +169,49 @@ export function usePlayerSession(params: {
   ]);
 
   const register = useCallback(
-    async (playerName: string, department: string) => {
-      if (!effectiveGameId) return;
+    async (playerName: string, department: string): Promise<boolean> => {
+      if (!effectiveGameId || isRegisteringRef.current) return false;
       setError(null);
+      isRegisteringRef.current = true;
       setIsRegistering(true);
+
       try {
         const res = await fetch("/api/game/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             gameId: effectiveGameId,
-            playerName,
-            department,
+            playerName: playerName.trim(),
+            department: department.trim() || "General",
           }),
         });
-        const json = (await res.json()) as {
+
+        let json: {
           ok?: boolean;
           error?: string;
           player?: PlayerItem;
           sessionId?: string;
           activeRoundId?: string;
-        };
-
-        if (!res.ok || !json.player) {
-          throw new Error(json.error || "No se pudo generar tu cartón 3×3.");
+        } = {};
+        try {
+          json = await res.json();
+        } catch {
+          // Non-JSON response
         }
 
+        if (!res.ok || !json.player) {
+          throw new Error(
+            json.error ||
+              `No se pudo generar tu cartón 3×3 (Error HTTP ${res.status}).`
+          );
+        }
+
+        const now = Date.now();
         const newSession: StoredPlayerSession = {
           gameId: effectiveGameId,
-          sessionId: json.sessionId ?? "",
-          activeRoundId: json.activeRoundId ?? "",
+          sessionId: json.sessionId || gameState?.metadata?.sessionId || "",
+          activeRoundId:
+            json.activeRoundId || gameState?.metadata?.activeRoundId || "",
           playerId: json.player.playerId,
           playerName: json.player.playerName,
           department: json.player.department,
@@ -177,22 +220,33 @@ export function usePlayerSession(params: {
           board: json.player.board,
           signature: json.player.signature,
           markedIds: [],
-          updatedAt: Date.now(),
+          updatedAt: now,
         };
-        setSession(newSession);
+
+        // 1. Set 12s grace window & optimistically add player to polled gameState
+        justJoinedUntilRef.current = now + 12000;
+        onPlayerJoined(json.player);
+
+        // 2. Persist in localStorage & transition immediately to the 3x3 board
         savePlayerSessionLocal(newSession);
-        await onRefreshState();
+        setSession(newSession);
+
+        // 3. Background state refresh (non-blocking)
+        onRefreshState().catch(() => {});
+        return true;
       } catch (err) {
         setError(
           err instanceof Error
             ? err.message
-            : "Error de conexión al generar tu cartón."
+            : "Error de conexión al generar tu cartón. Intenta de nuevo."
         );
+        return false;
       } finally {
+        isRegisteringRef.current = false;
         setIsRegistering(false);
       }
     },
-    [effectiveGameId, onRefreshState]
+    [effectiveGameId, gameState, onPlayerJoined, onRefreshState]
   );
 
   const toggleMark = useCallback(

@@ -11,6 +11,8 @@ import { useGamePolling } from "@/hooks/useRoomState";
 import { loadPlayerSessionLocal } from "@/lib/cartonGenerator";
 import type { AssetsCatalogPayload } from "@/types/game";
 
+const ACTIVE_GAME_SESSION_KEY = "tritech_loteria_active_game_id_v1";
+
 interface PlayerAppProps {
   initialAssets: AssetsCatalogPayload;
 }
@@ -29,16 +31,43 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
       searchParams.get("gameId")
   );
 
-  const [storedGameId, setStoredGameId] = useState<string | null>(null);
-  const [checkedStorage, setCheckedStorage] = useState(false);
+  // Persistent gameId preserved across URL changes, re-renders, and polling ticks
+  const [activeGameId, setActiveGameId] = useState<string | null>(urlGameId);
+  const [resolvedGameId, setResolvedGameId] = useState(Boolean(urlGameId));
+
+  // Controlled registration form state kept isolated from room polling updates
+  const [playerName, setPlayerName] = useState("");
+  const [department, setDepartment] = useState("");
 
   useEffect(() => {
-    const saved = loadPlayerSessionLocal();
-    setStoredGameId(saved?.gameId ?? null);
-    setCheckedStorage(true);
-  }, []);
+    if (urlGameId) {
+      setActiveGameId(urlGameId);
+      setResolvedGameId(true);
+      try {
+        window.sessionStorage.setItem(ACTIVE_GAME_SESSION_KEY, urlGameId);
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      return;
+    }
 
-  const targetGameId = urlGameId || storedGameId;
+    // Fallback order if URL lacks `?game=`: sessionStorage -> localStorage saved carton
+    let recovered: string | null = null;
+    try {
+      recovered = sanitizeParam(
+        window.sessionStorage.getItem(ACTIVE_GAME_SESSION_KEY)
+      );
+    } catch {
+      // Ignore
+    }
+    if (!recovered) {
+      const savedSession = loadPlayerSessionLocal();
+      recovered = savedSession?.gameId ?? null;
+    }
+
+    setActiveGameId(recovered);
+    setResolvedGameId(true);
+  }, [urlGameId]);
 
   // Lightweight 2.5s polling against GET /api/game/state?gameId=...
   const {
@@ -46,10 +75,11 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     loading,
     status: connectionStatus,
     refresh,
+    upsertPlayerLocal,
   } = useGamePolling({
-    gameId: targetGameId,
+    gameId: activeGameId,
     intervalMs: 2500,
-    enabled: Boolean(targetGameId),
+    enabled: Boolean(activeGameId),
   });
 
   const {
@@ -58,7 +88,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     isRegistering,
     isSubmittingClaim,
     hasPendingSync,
-    error,
+    error: joinError,
     activePendingClaim,
     latestRejectedClaim,
     winnerEntry,
@@ -68,12 +98,13 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     dismissRejection,
   } = usePlayerSession({
     gameState,
-    gameId: targetGameId,
+    gameId: activeGameId,
     connectionStatus,
+    onPlayerJoined: upsertPlayerLocal,
     onRefreshState: refresh,
   });
 
-  if (!checkedStorage || !sessionLoaded) {
+  if (!resolvedGameId || !sessionLoaded) {
     return (
       <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F8FAFC] p-6">
         <Loader2 className="h-8 w-8 animate-spin text-[#1D4ED8]" />
@@ -84,9 +115,35 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     );
   }
 
-  // Gate 1: No `?game=...` in QR URL and no saved session in localStorage
-  if (!targetGameId) {
+  // Gate 1: No `?game=...` in QR URL and no saved session
+  if (!activeGameId) {
     return <QrGateScreen brand={initialAssets.brand} reason="missing-code" />;
+  }
+
+  // Player already owns a persisted 3x3 carton -> render board immediately
+  if (session && session.gameId === activeGameId) {
+    const meta = gameState?.exists ? gameState.metadata : null;
+    return (
+      <PlayerBoard
+        brand={initialAssets.brand}
+        session={session}
+        deck={initialAssets.elementos}
+        winMode={meta?.winMode ?? "THREE_IN_A_ROW"}
+        currentCardId={meta?.currentCardId ?? null}
+        calledCount={meta?.calledCards.length ?? 0}
+        connectionStatus={connectionStatus}
+        storageMode={gameState?.storageMode ?? "dynamodb"}
+        hasPendingSync={hasPendingSync}
+        activePendingClaim={activePendingClaim}
+        latestRejectedClaim={latestRejectedClaim}
+        winnerEntry={winnerEntry}
+        isSubmittingClaim={isSubmittingClaim}
+        error={joinError}
+        onToggleMark={toggleMark}
+        onCallLoteria={callLoteria}
+        onDismissRejection={dismissRejection}
+      />
+    );
   }
 
   if (loading && !gameState) {
@@ -107,44 +164,23 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
 
   const meta = gameState.metadata;
 
-  // Player already has a persisted 3x3 carton for this game
-  if (session && session.gameId === targetGameId) {
-    return (
-      <PlayerBoard
-        brand={initialAssets.brand}
-        session={session}
-        deck={initialAssets.elementos}
-        winMode={meta.winMode}
-        currentCardId={meta.currentCardId}
-        calledCount={meta.calledCards.length}
-        connectionStatus={connectionStatus}
-        storageMode={gameState.storageMode}
-        hasPendingSync={hasPendingSync}
-        activePendingClaim={activePendingClaim}
-        latestRejectedClaim={latestRejectedClaim}
-        winnerEntry={winnerEntry}
-        isSubmittingClaim={isSubmittingClaim}
-        error={error}
-        onToggleMark={toggleMark}
-        onCallLoteria={callLoteria}
-        onDismissRejection={dismissRejection}
-      />
-    );
-  }
-
   // Gate 3: Round finished and visitor has no carton
   if (meta.status === "FINISHED") {
     return <QrGateScreen brand={initialAssets.brand} reason="closed" />;
   }
 
-  // Valid QR scanned -> show immediate express registration for unique 3x3 carton
+  // Valid QR scanned -> Express Registration isolated from polling ticks
   return (
     <ExpressRegistration
       brand={initialAssets.brand}
       winMode={meta.winMode}
+      playerName={playerName}
+      department={department}
+      onPlayerNameChange={setPlayerName}
+      onDepartmentChange={setDepartment}
       onSubmit={register}
       isSubmitting={isRegistering}
-      error={error}
+      joinError={joinError}
       connectionStatus={connectionStatus}
       storageMode={gameState.storageMode}
     />

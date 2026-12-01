@@ -1,5 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  STATIC_BRAND_ASSETS,
+  STATIC_ELEMENTOS_24,
+} from "@/lib/deckManifest";
 import type { AssetsCatalogPayload, BrandAssets, LoteriaCard } from "@/types/game";
 
 const IMAGE_EXTENSIONS = new Set([
@@ -144,16 +148,20 @@ export function deriveDisplayName(filename: string, slug: string): string {
 }
 
 function readImageFiles(dirPath: string): string[] {
-  if (!fs.existsSync(dirPath)) return [];
-  return fs
-    .readdirSync(dirPath, { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
-    )
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+  try {
+    if (!fs.existsSync(dirPath)) return [];
+    return fs
+      .readdirSync(dirPath, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
+      )
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+  } catch {
+    return [];
+  }
 }
 
 export function scanLocalAssets(): AssetsCatalogPayload {
@@ -164,7 +172,7 @@ export function scanLocalAssets(): AssetsCatalogPayload {
   const elementoFiles = readImageFiles(elementosDir);
   const usedIds = new Set<string>();
 
-  const elementos: LoteriaCard[] = elementoFiles.map((filename, idx) => {
+  const scannedElementos: LoteriaCard[] = elementoFiles.map((filename, idx) => {
     let id = slugifyFilename(filename) || `elemento-${idx + 1}`;
     if (usedIds.has(id)) {
       id = `${id}-${idx + 1}`;
@@ -173,8 +181,8 @@ export function scanLocalAssets(): AssetsCatalogPayload {
 
     const nombre = deriveDisplayName(filename, id);
     const frase_grito = DISPLAY_NAME_OVERRIDES[id]?.frase;
-
     const imageUrl = `/elementos/${encodeURIComponent(filename)}`;
+
     return {
       id,
       index: idx + 1,
@@ -186,22 +194,37 @@ export function scanLocalAssets(): AssetsCatalogPayload {
     };
   });
 
+  // Infallible fallback for Vercel Serverless Lambdas where /public isn't on disk
+  const elementos: LoteriaCard[] =
+    scannedElementos.length >= 9
+      ? scannedElementos
+      : STATIC_ELEMENTOS_24.map((c) => ({ ...c }));
+
   const brandFiles = readImageFiles(brandDir);
-  const mappedBrand = brandFiles.map((name) => ({
-    name,
-    src: `/BRAND/${encodeURIComponent(name)}`,
-  }));
+  const mappedBrand =
+    brandFiles.length > 0
+      ? brandFiles.map((name) => ({
+          name,
+          src: `/BRAND/${encodeURIComponent(name)}`,
+        }))
+      : STATIC_BRAND_ASSETS.files;
 
   const findBrand = (pattern: RegExp, fallback: string) =>
     mappedBrand.find((f) => pattern.test(f.name))?.src ?? fallback;
 
-  const brand: BrandAssets = {
-    officialLogo: findBrand(/l_oficial/i, "/BRAND/l_oficial.svg"),
-    whiteLogo: findBrand(/tritech_logo/i, "/BRAND/tritech_logo.png"),
-    isotipo: findBrand(/isotipotritech/i, "/BRAND/isotipotritech.png"),
-    anniversarySeal: findBrand(/isotipo50/i, "/BRAND/Isotipo50.png"),
-    files: mappedBrand,
-  };
+  const brand: BrandAssets =
+    brandFiles.length > 0
+      ? {
+          officialLogo: findBrand(/l_oficial/i, STATIC_BRAND_ASSETS.officialLogo),
+          whiteLogo: findBrand(/tritech_logo/i, STATIC_BRAND_ASSETS.whiteLogo),
+          isotipo: findBrand(/isotipotritech/i, STATIC_BRAND_ASSETS.isotipo),
+          anniversarySeal: findBrand(
+            /isotipo50/i,
+            STATIC_BRAND_ASSETS.anniversarySeal
+          ),
+          files: mappedBrand,
+        }
+      : STATIC_BRAND_ASSETS;
 
   return {
     elementos,

@@ -3,7 +3,15 @@
 import { useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, Building2, Grid3X3, Loader2, Sparkles, User } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
+  Grid3X3,
+  Loader2,
+  Sparkles,
+  User,
+} from "lucide-react";
 import { ConnectionBadge, type PollingStatus } from "@/components/ConnectionBadge";
 import { formatWinModeDescription, formatWinModeLabel } from "@/lib/gameLogic";
 import type {
@@ -15,9 +23,13 @@ import type {
 interface ExpressRegistrationProps {
   brand: BrandAssets;
   winMode: WinMode;
-  onSubmit: (name: string, department: string) => Promise<void>;
+  playerName: string;
+  department: string;
+  onPlayerNameChange: (value: string) => void;
+  onDepartmentChange: (value: string) => void;
+  onSubmit: (name: string, department: string) => Promise<boolean>;
   isSubmitting: boolean;
-  error: string | null;
+  joinError: string | null;
   connectionStatus: PollingStatus;
   storageMode: StorageBackendMode;
 }
@@ -34,38 +46,44 @@ const QUICK_DEPARTMENTS = [
 export function ExpressRegistration({
   brand,
   winMode,
+  playerName,
+  department,
+  onPlayerNameChange,
+  onDepartmentChange,
   onSubmit,
   isSubmitting,
-  error,
+  joinError,
   connectionStatus,
   storageMode,
 }: ExpressRegistrationProps) {
-  const [name, setName] = useState("");
-  const [department, setDepartment] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const cleanName = name.trim();
+    e.stopPropagation();
+
+    if (isSubmitting) return;
+
+    const cleanName = playerName.trim();
     const cleanDept = department.trim();
-    if (!cleanName || !cleanDept) {
-      setLocalError(
-        "Ingresa tu nombre completo y tu departamento para obtener tu cartón 3×3 único."
-      );
+
+    if (!cleanName) {
+      setLocalError("Ingresa tu nombre completo para generar tu cartón 3×3.");
       return;
     }
+
     setLocalError(null);
     await onSubmit(cleanName, cleanDept);
   };
 
-  const displayError = localError || error;
+  const visibleError = localError || joinError;
 
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-[#F8FAFC] px-4 py-8">
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
+        transition={{ duration: 0.28 }}
         className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-card"
       >
         <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
@@ -122,19 +140,23 @@ export function ExpressRegistration({
                 htmlFor="player-name"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-500"
               >
-                Nombre completo
+                Nombre completo *
               </label>
               <div className="relative mt-1.5">
                 <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="player-name"
+                  name="playerName"
                   type="text"
                   required
                   autoComplete="name"
                   autoCapitalize="words"
                   enterKeyHint="next"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  value={playerName}
+                  onChange={(e) => {
+                    onPlayerNameChange(e.target.value);
+                    if (localError) setLocalError(null);
+                  }}
                   placeholder="Ej. Carlos Mendoza"
                   disabled={isSubmitting}
                   className="w-full rounded-2xl border border-slate-300 bg-white py-3.5 pl-10 pr-4 text-base font-medium text-slate-900 placeholder:text-slate-400 transition focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
@@ -147,18 +169,21 @@ export function ExpressRegistration({
                 htmlFor="player-department"
                 className="block text-xs font-bold uppercase tracking-wider text-slate-500"
               >
-                Área / Departamento
+                Área / Departamento{" "}
+                <span className="font-medium normal-case text-slate-400">
+                  (opcional)
+                </span>
               </label>
               <div className="relative mt-1.5">
                 <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="player-department"
+                  name="department"
                   type="text"
-                  required
                   autoCapitalize="words"
                   enterKeyHint="done"
                   value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
+                  onChange={(e) => onDepartmentChange(e.target.value)}
                   placeholder="Ej. Ventas Industriales"
                   disabled={isSubmitting}
                   className="w-full rounded-2xl border border-slate-300 bg-white py-3.5 pl-10 pr-4 text-base font-medium text-slate-900 placeholder:text-slate-400 transition focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
@@ -173,7 +198,8 @@ export function ExpressRegistration({
                     <button
                       key={dept}
                       type="button"
-                      onClick={() => setDepartment(dept)}
+                      disabled={isSubmitting}
+                      onClick={() => onDepartmentChange(dept)}
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
                         selected
                           ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
@@ -187,33 +213,34 @@ export function ExpressRegistration({
               </div>
             </div>
 
-            {displayError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-[#D9232E]"
-              >
-                {displayError}
-              </p>
-            )}
-
             <button
               type="submit"
-              disabled={isSubmitting || connectionStatus === "offline"}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1D4ED8] px-6 py-4 text-base font-bold text-white shadow-sm transition hover:bg-[#022C70] active:scale-[0.985] disabled:cursor-not-allowed disabled:bg-slate-300"
+              disabled={isSubmitting}
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1D4ED8] px-6 py-4 text-base font-bold text-white shadow-sm transition hover:bg-[#022C70] active:scale-[0.985] disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin" />
-                  Generando cartón 3×3 único...
+                  Generando cartón único...
                 </>
               ) : (
                 <>
                   <Sparkles className="h-5 w-5 text-blue-200" />
-                  Obtener mi Cartón 3×3
+                  Generar mi Cartón 3×3
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>
+
+            {visibleError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs font-semibold text-[#D9232E]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{visibleError}</span>
+              </div>
+            )}
           </form>
 
           <p className="mt-5 text-center text-[11px] text-slate-400">

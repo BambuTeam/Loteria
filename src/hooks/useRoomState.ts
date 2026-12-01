@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PollingStatus } from "@/components/ConnectionBadge";
-import type { GameStateResponse } from "@/types/game";
+import type { GameStateResponse, PlayerItem } from "@/types/game";
 
 export function useGamePolling(params: {
   gameId: string | null;
@@ -16,6 +16,7 @@ export function useGamePolling(params: {
   const [pollError, setPollError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
   const consecutiveErrorsRef = useRef(0);
+  const lastLoadedGameIdRef = useRef<string | null>(null);
 
   const fetchState = useCallback(
     async (isInitial = false) => {
@@ -41,6 +42,7 @@ export function useGamePolling(params: {
         setStatus("connected");
         setPollError(null);
         consecutiveErrorsRef.current = 0;
+        lastLoadedGameIdRef.current = gameId;
       } catch (err) {
         consecutiveErrorsRef.current += 1;
         setStatus("offline");
@@ -57,11 +59,15 @@ export function useGamePolling(params: {
     if (!gameId || !enabled) {
       setData(null);
       setLoading(false);
+      lastLoadedGameIdRef.current = null;
       return;
     }
 
-    setLoading(true);
-    setStatus("connecting");
+    // Only enter initial loading state when switching to a brand-new gameId
+    if (lastLoadedGameIdRef.current !== gameId) {
+      setLoading(true);
+      setStatus("connecting");
+    }
     consecutiveErrorsRef.current = 0;
     fetchState(true);
 
@@ -71,7 +77,6 @@ export function useGamePolling(params: {
         return;
       }
       tickCount += 1;
-      // Back off polling (every 4th tick) when server is returning repeated 500 errors
       if (consecutiveErrorsRef.current >= 2 && tickCount % 4 !== 0) {
         return;
       }
@@ -101,6 +106,25 @@ export function useGamePolling(params: {
     setLoading(false);
   }, []);
 
+  /**
+   * Immediately inserts a newly registered player into local polled state
+   * so client session synchronization never sees a stale pre-join snapshot.
+   */
+  const upsertPlayerLocal = useCallback((player: PlayerItem) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const exists = prev.players.some((p) => p.playerId === player.playerId);
+      const nextPlayers = exists
+        ? prev.players.map((p) => (p.playerId === player.playerId ? player : p))
+        : [...prev.players, player];
+      return {
+        ...prev,
+        players: nextPlayers,
+        serverTime: Date.now(),
+      };
+    });
+  }, []);
+
   return {
     data,
     loading,
@@ -108,5 +132,6 @@ export function useGamePolling(params: {
     pollError,
     refresh: () => fetchState(true),
     replaceData,
+    upsertPlayerLocal,
   };
 }
