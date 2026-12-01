@@ -1,0 +1,190 @@
+export interface LoteriaCard {
+  /** Stable canonical slug derived from filename (e.g. "camion-de-reparto", "fuchs") */
+  id: string;
+  /** 1-based ordinal index in the scanned deck */
+  index: number;
+  /** Clean human-readable Spanish title derived from filename */
+  nombre: string;
+  /** Static public path (URL-encoded) to /elementos/... */
+  imagen: string;
+  /** Alias for API consumers expecting `imageUrl` */
+  imageUrl: string;
+  /** Original file name inside /public/elementos */
+  filename: string;
+  /** Optional corporate caller phrase */
+  frase_grito?: string;
+}
+
+export interface BrandAssetFile {
+  name: string;
+  src: string;
+}
+
+export interface BrandAssets {
+  officialLogo: string;
+  whiteLogo: string;
+  isotipo: string;
+  anniversarySeal: string;
+  files: BrandAssetFile[];
+}
+
+export interface AssetsCatalogPayload {
+  elementos: LoteriaCard[];
+  brand: BrandAssets;
+  scannedAt: number;
+}
+
+export type WinMode = "FULL_CARD" | "THREE_IN_A_ROW";
+
+export type GameStatus = "WAITING" | "PLAYING" | "FINISHED";
+
+export type WinnerPlace = 1 | 2 | 3;
+
+export interface WinnerEntry {
+  place: WinnerPlace;
+  playerId: string;
+  playerName: string;
+  department: string;
+  cartonNumber: number;
+  winMode: WinMode;
+  confirmedAt: number;
+}
+
+export type ClaimStatus = "none" | "pending" | "approved" | "rejected";
+
+/**
+ * Stored in DynamoDB:
+ * PK: `GAME#${gameId}` | SK: `PLAYER#${playerId}`
+ */
+export interface PlayerItem {
+  PK: string;
+  SK: string;
+  entityType: "PLAYER";
+  gameId: string;
+  playerId: string;
+  playerName: string;
+  department: string;
+  cartonNumber: number;
+  /** 9 full card objects (3x3 row-major) with imageUrl from /elementos/... */
+  grid: LoteriaCard[];
+  /** Ordered 9 card IDs for fast validation */
+  board: string[];
+  /** Canonical sorted signature `id1__id2__...__id9` */
+  signature: string;
+  markedIds: string[];
+  hasClaimedLoteria: boolean;
+  claimStatus: ClaimStatus;
+  claimValid: boolean | null;
+  claimReason: string;
+  claimedAt: number | null;
+  resolvedAt: number | null;
+  winnerPlace: WinnerPlace | null;
+  joinedAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Stored in DynamoDB:
+ * PK: `GAME#${gameId}` | SK: `METADATA`
+ */
+export interface GameMetadataItem {
+  PK: string;
+  SK: "METADATA";
+  entityType: "METADATA";
+  gameId: string;
+  sessionId: string;
+  activeRoundId: string;
+  status: GameStatus;
+  winMode: WinMode;
+  calledCards: string[];
+  remainingDeck: string[];
+  currentCardId: string | null;
+  nextCartonNumber: number;
+  winners: Record<string, WinnerEntry>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Stored in DynamoDB:
+ * PK: `GAME#${gameId}` | SK: `SIG#${sorted9CardIdsJoined}`
+ */
+export interface SignatureItem {
+  PK: string;
+  SK: string;
+  entityType: "SIGNATURE";
+  gameId: string;
+  signature: string;
+  playerId: string;
+  createdAt: number;
+}
+
+export type StorageBackendMode = "dynamodb" | "memory-dev";
+
+/** Shape returned by `GET /api/game/state?gameId=...` */
+export interface GameStateResponse {
+  exists: boolean;
+  gameId: string;
+  storageMode: StorageBackendMode;
+  metadata: {
+    gameId: string;
+    sessionId: string;
+    activeRoundId: string;
+    status: GameStatus;
+    winMode: WinMode;
+    calledCards: string[];
+    remainingCount: number;
+    totalDeckCount: number;
+    currentCardId: string | null;
+    winners: Record<string, WinnerEntry>;
+    createdAt: number;
+    updatedAt: number;
+  } | null;
+  players: PlayerItem[];
+  claims: PlayerItem[];
+  serverTime: number;
+}
+
+export type AuditVerdictLabel =
+  | "GANADOR VÁLIDO - 3 EN LÍNEA"
+  | "GANADOR VÁLIDO - CARTÓN LLENO"
+  | "INVÁLIDO / FALTAN CARTAS POR SALIR";
+
+export interface AuditCellEvaluation {
+  index: number;
+  cardId: string;
+  card: LoteriaCard | undefined;
+  wasCalled: boolean;
+  isMarked: boolean;
+  calledOrder: number | null;
+  isPartOfWinningLine: boolean;
+  verdict: "valid" | "error_marked" | "missing";
+}
+
+export interface AuditSummary {
+  winMode: WinMode;
+  cells: AuditCellEvaluation[];
+  validLines: number[][];
+  winningCellIndices: number[];
+  validCount: number;
+  invalidCount: number;
+  falseMarkCount: number;
+  missingCardNames: string[];
+  isValidLoteria: boolean;
+  verdictLabel: AuditVerdictLabel;
+}
+
+export interface StoredPlayerSession {
+  gameId: string;
+  sessionId: string;
+  activeRoundId: string;
+  playerId: string;
+  playerName: string;
+  department: string;
+  cartonNumber: number;
+  grid: LoteriaCard[];
+  board: string[];
+  signature: string;
+  markedIds: string[];
+  updatedAt: number;
+}
