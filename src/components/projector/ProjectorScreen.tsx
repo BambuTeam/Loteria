@@ -265,18 +265,20 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               height={52}
               className="h-12 w-12 object-contain"
             />
-            <div className="h-10 w-px bg-slate-200" />
+          </div>
+
+          <div className="mt-6 flex justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.christmasTitle}
               alt="Convivio Navideño"
               draggable={false}
-              className="h-12 w-auto object-contain"
+              className="h-16 w-auto object-contain sm:h-20"
             />
           </div>
 
-          <h1 className="mt-8 text-3xl font-bold tracking-tight text-slate-900">
-            Lotería Grupo Tritech · FUCHS
+          <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900">
+            Lotería Grupo Tritech
           </h1>
           <p className="mt-2 max-w-md text-base text-slate-500">
             En espera de iniciar la partida{" "}
@@ -321,9 +323,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       </motion.div>
 
       {/* Minimalist 16:9 Header */}
-      <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-3.5">
-        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-4 pr-20 xl:pr-24">
-          <div className="flex items-center gap-3.5 xl:gap-4">
+      <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-x-5 gap-y-3 pr-16 sm:pr-20 xl:pr-24">
+          <div className="flex items-center gap-3.5 sm:gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
@@ -338,16 +340,13 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               height={44}
               className="h-9 w-9 object-contain xl:h-11 xl:w-11"
             />
-            <span className="hidden rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold tracking-wider text-[#C8102E] sm:inline-flex">
-              FUCHS
-            </span>
-            <div className="hidden h-7 w-px bg-[#D4AF37]/45 md:block" />
+            <div className="hidden h-8 w-px bg-[#D4AF37]/45 sm:block" />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.christmasTitle}
               alt="Convivio Navideño"
               draggable={false}
-              className="hidden h-10 w-auto object-contain md:block xl:h-12"
+              className="h-11 w-auto object-contain sm:h-12 xl:h-14"
             />
           </div>
 

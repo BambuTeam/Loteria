@@ -107,34 +107,31 @@ export function ExpressRegistration({
           </motion.div>
 
           <div className="relative p-6 sm:p-8">
-            <div className="flex items-center gap-3 pr-20">
+            <div className="flex items-center gap-3 pr-16">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
                 alt="Grupo Tritech"
-                className="h-8 w-auto object-contain"
+                className="h-9 w-auto object-contain"
               />
               <div className="h-6 w-px bg-slate-200" />
               <Image
                 src={brand.anniversarySeal}
                 alt="50+ años"
-                width={34}
-                height={34}
-                className="h-8 w-8 object-contain"
+                width={38}
+                height={38}
+                className="h-9 w-9 object-contain"
               />
-              <span className="rounded-md border border-red-200/80 bg-red-50/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-[#C8102E]">
-                FUCHS
-              </span>
             </div>
 
-            {/* Official "Convivio Navideño" typographic graphic */}
-            <div className="mt-4 pr-14">
+            {/* Official "Convivio Navideño" typographic graphic — prominent and crisp on mobile */}
+            <div className="mt-5 flex justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.christmasTitle}
                 alt="Convivio Navideño"
                 draggable={false}
-                className="h-11 w-auto max-w-[235px] object-contain object-left sm:h-12 sm:max-w-[260px]"
+                className="h-16 w-auto max-w-full object-contain sm:h-[72px]"
               />
             </div>
 
@@ -153,7 +150,7 @@ export function ExpressRegistration({
               </div>
 
               <h1 className="mt-2.5 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                Lotería Grupo Tritech · FUCHS
+                Lotería Grupo Tritech
               </h1>
               <p className="mt-1 text-sm text-slate-500">
                 Ingresa tus datos para recibir tu cartón 3×3.

@@ -7,7 +7,7 @@ import { scanLocalAssets } from "@/lib/assetsScanner";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Lotería Corporativa 3×3 — Grupo Tritech / FUCHS",
+  title: "Lotería Corporativa 3×3 — Grupo Tritech",
   description:
     "Escanea el código QR oficial del evento para obtener tu cartón 3×3 único y jugar en tiempo real.",
 };

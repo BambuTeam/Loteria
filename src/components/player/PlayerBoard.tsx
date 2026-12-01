@@ -181,23 +181,21 @@ export function PlayerBoard({
         <div className="mx-auto max-w-md px-4 py-3">
           {/* Row 1: Logos + Carton ID + Connection */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={brand.officialLogo}
                 alt="Grupo Tritech"
                 className="h-6 w-auto object-contain"
               />
+              <div className="h-5 w-px bg-slate-200" />
               <Image
                 src={brand.anniversarySeal}
                 alt="50+ años"
-                width={24}
-                height={24}
+                width={26}
+                height={26}
                 className="h-6 w-6 object-contain"
               />
-              <span className="rounded border border-red-200/80 bg-red-50/70 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#C8102E]">
-                FUCHS
-              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -342,32 +340,32 @@ export function PlayerBoard({
         )}
 
         {/* Clean 3x3 Board Frame with Subtle Warm Gold Accent + Festive Corner Detail */}
-        <div className="relative overflow-hidden rounded-[1.75rem] border border-[#D4AF37]/55 bg-white p-2.5 pt-2 shadow-[0_10px_28px_-14px_rgba(212,175,55,0.28)] sm:p-3 sm:pt-2.5">
+        <div className="relative overflow-hidden rounded-[1.75rem] border border-[#D4AF37]/55 bg-white p-2.5 pt-2.5 shadow-[0_10px_28px_-14px_rgba(212,175,55,0.28)] sm:p-3 sm:pt-3">
           {/* Hanging ornaments anchored to the top frame margin — zero overlap with cells */}
           <motion.div
             aria-hidden="true"
             animate={{ rotate: [-1.5, 1.5, -1.5] }}
             transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
             style={{ transformOrigin: "top center" }}
-            className="pointer-events-none absolute top-0 right-2.5 z-10 select-none"
+            className="pointer-events-none absolute top-0 right-2 z-10 select-none"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.christmasOrnaments}
               alt=""
               draggable={false}
-              className="h-11 w-auto object-contain sm:h-12"
+              className="h-13 w-auto object-contain sm:h-14"
             />
           </motion.div>
 
-          {/* Compact Centered "Convivio Navideño" Emblem */}
-          <div className="mb-2 flex h-8 items-center justify-center px-12">
+          {/* Centered "Convivio Navideño" Emblem — larger & crisp on mobile */}
+          <div className="mb-2.5 flex items-center justify-center px-11 pt-0.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.christmasTitle}
               alt="Convivio Navideño"
               draggable={false}
-              className="h-7 w-auto object-contain sm:h-8"
+              className="h-11 w-auto max-w-full object-contain sm:h-12"
             />
           </div>
 
@@ -580,7 +578,7 @@ export function PlayerBoard({
                     src={brand.christmasTitle}
                     alt="Convivio Navideño"
                     draggable={false}
-                    className="h-9 w-auto object-contain"
+                    className="h-12 w-auto object-contain sm:h-14"
                   />
                 </div>
 

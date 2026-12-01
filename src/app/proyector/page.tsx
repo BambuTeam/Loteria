@@ -7,9 +7,9 @@ import { scanLocalAssets } from "@/lib/assetsScanner";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Proyector en Vivo — Lotería Corporativa Grupo Tritech / FUCHS",
+  title: "Proyector en Vivo — Lotería Corporativa Grupo Tritech",
   description:
-    "Pantalla de proyección 16:9 en tiempo real para eventos corporativos de Grupo Tritech / FUCHS.",
+    "Pantalla de proyección 16:9 en tiempo real para eventos corporativos de Grupo Tritech.",
   robots: {
     index: false,
     follow: false,

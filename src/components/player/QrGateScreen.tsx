@@ -69,13 +69,13 @@ export function QrGateScreen({ brand, reason }: QrGateScreenProps) {
             />
           </div>
 
-          <div className="mt-3 flex justify-center">
+          <div className="mt-4 flex justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={brand.christmasTitle}
               alt="Convivio Navideño"
               draggable={false}
-              className="h-9 w-auto object-contain"
+              className="h-14 w-auto max-w-full object-contain sm:h-16"
             />
           </div>
 

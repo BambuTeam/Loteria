@@ -45,7 +45,7 @@ function downloadQrSvgAsPng(
     ctx.fillStyle = "#475569";
     ctx.font = "600 24px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
     ctx.fillText(
-      "Grupo Tritech · FUCHS — Escanea para recibir tu cartón",
+      "Grupo Tritech — Escanea para recibir tu cartón",
       canvas.width / 2,
       134
     );
@@ -263,7 +263,7 @@ export function QrAccessModal({
                 Escanea para recibir tu Cartón 3×3
               </h2>
               <p className="mt-2 text-base text-slate-500">
-                Lotería Corporativa Grupo Tritech / FUCHS · Cartón único por dispositivo
+                Lotería Corporativa Grupo Tritech · Cartón único por dispositivo
               </p>
 
               <div className="mx-auto mt-7 inline-flex rounded-3xl border-2 border-blue-100 bg-white p-4 shadow-card">

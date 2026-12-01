@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Lotería Corporativa — Grupo Tritech / FUCHS",
+  title: "Lotería Corporativa — Grupo Tritech",
   description:
-    "Lotería digital interactiva en tiempo real para Grupo Tritech / FUCHS con cartones 100% únicos y validador anti-trampa.",
+    "Lotería digital interactiva en tiempo real para Grupo Tritech con cartones 100% únicos y validador anti-trampa.",
 };
 
 export const viewport: Viewport = {
