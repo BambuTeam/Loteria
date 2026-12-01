@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Search, Trophy } from "lucide-react";
+import { Check, Loader2, Search, Trash2, Trophy } from "lucide-react";
 import { formatWinModeLabel } from "@/lib/gameLogic";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
 import type { HistoricalWinnerItem } from "@/types/game";
@@ -12,6 +12,8 @@ interface WinnersHistoryPanelProps {
     winnerSk: string,
     prizeDelivered: boolean
   ) => Promise<void>;
+  onDeleteWinner: (winnerSk: string) => Promise<void>;
+  onClearAllWinners: () => Promise<void>;
 }
 
 function formatWonTime(isoString: string): string {
@@ -30,9 +32,14 @@ function formatWonTime(isoString: string): string {
 export function WinnersHistoryPanel({
   winners,
   onTogglePrizeDelivered,
+  onDeleteWinner,
+  onClearAllWinners,
 }: WinnersHistoryPanelProps) {
   const [query, setQuery] = useState("");
   const [busySk, setBusySk] = useState<string | null>(null);
+  const [confirmDeleteSk, setConfirmDeleteSk] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -52,12 +59,36 @@ export function WinnersHistoryPanel({
   );
 
   const handleToggle = async (item: HistoricalWinnerItem) => {
-    if (busySk) return;
+    if (busySk || isClearingAll) return;
+    setConfirmDeleteSk(null);
     setBusySk(item.SK);
     try {
       await onTogglePrizeDelivered(item.SK, !item.prizeDelivered);
     } finally {
       setBusySk(null);
+    }
+  };
+
+  const handleConfirmDelete = async (winnerSk: string) => {
+    if (busySk || isClearingAll) return;
+    setBusySk(winnerSk);
+    try {
+      await onDeleteWinner(winnerSk);
+      setConfirmDeleteSk(null);
+    } finally {
+      setBusySk(null);
+    }
+  };
+
+  const handleConfirmClearAll = async () => {
+    if (isClearingAll || busySk) return;
+    setIsClearingAll(true);
+    try {
+      await onClearAllWinners();
+      setConfirmClearAll(false);
+      setConfirmDeleteSk(null);
+    } finally {
+      setIsClearingAll(false);
     }
   };
 
@@ -79,7 +110,7 @@ export function WinnersHistoryPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
           <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-1.5 text-slate-700">
             Total: {winners.length}
           </span>
@@ -89,6 +120,47 @@ export function WinnersHistoryPanel({
           <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-amber-800">
             Pendientes: {winners.length - deliveredCount}
           </span>
+
+          {winners.length > 0 &&
+            (confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1">
+                <span className="text-[11px] font-semibold text-[#D9232E]">
+                  ¿Borrar todo?
+                </span>
+                <button
+                  type="button"
+                  disabled={isClearingAll}
+                  onClick={handleConfirmClearAll}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#D9232E] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                >
+                  {isClearingAll && (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  )}
+                  Sí
+                </button>
+                <button
+                  type="button"
+                  disabled={isClearingAll}
+                  onClick={() => setConfirmClearAll(false)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:text-slate-900 disabled:opacity-50"
+                >
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(busySk) || isClearingAll}
+                onClick={() => {
+                  setConfirmDeleteSk(null);
+                  setConfirmClearAll(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-[#D9232E] disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Limpiar historial
+              </button>
+            ))}
         </div>
       </div>
 
@@ -174,33 +246,77 @@ export function WinnersHistoryPanel({
                     </td>
 
                     <td className="py-3.5 text-right">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={item.prizeDelivered}
-                        disabled={isUpdating}
-                        onClick={() => handleToggle(item)}
-                        className={cn(
-                          "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50",
-                          item.prizeDelivered
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
-                        )}
-                      >
-                        <span
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={item.prizeDelivered}
+                          disabled={isUpdating || isClearingAll}
+                          onClick={() => handleToggle(item)}
                           className={cn(
-                            "flex h-4 w-4 items-center justify-center rounded border transition",
+                            "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50",
                             item.prizeDelivered
-                              ? "border-emerald-600 bg-emerald-600 text-white"
-                              : "border-slate-300 bg-white"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
                           )}
                         >
-                          {item.prizeDelivered && (
-                            <Check className="h-3 w-3 stroke-[3]" />
-                          )}
-                        </span>
-                        {item.prizeDelivered ? "Entregado" : "Pendiente"}
-                      </button>
+                          <span
+                            className={cn(
+                              "flex h-4 w-4 items-center justify-center rounded border transition",
+                              item.prizeDelivered
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-slate-300 bg-white"
+                            )}
+                          >
+                            {item.prizeDelivered && (
+                              <Check className="h-3 w-3 stroke-[3]" />
+                            )}
+                          </span>
+                          {item.prizeDelivered ? "Entregado" : "Pendiente"}
+                        </button>
+
+                        {confirmDeleteSk === item.SK ? (
+                          <div className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2 py-1">
+                            <span className="text-[11px] font-semibold text-[#D9232E]">
+                              ¿Eliminar?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleConfirmDelete(item.SK)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#D9232E] px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {isUpdating ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                "Sí"
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => setConfirmDeleteSk(null)}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:text-slate-900"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(busySk) || isClearingAll}
+                            onClick={() => {
+                              setConfirmClearAll(false);
+                              setConfirmDeleteSk(item.SK);
+                            }}
+                            title="Eliminar registro de ganador"
+                            aria-label={`Eliminar registro de ${item.playerName}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-[#D9232E] disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

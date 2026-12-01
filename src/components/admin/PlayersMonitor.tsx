@@ -1,7 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Building2, Eye, Search, Trophy, Users } from "lucide-react";
+import {
+  Building2,
+  Eye,
+  Loader2,
+  Search,
+  Trophy,
+  UserX,
+  Users,
+} from "lucide-react";
 import { evaluateLocalWinReadiness } from "@/lib/gameLogic";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
 import type { PlayerItem, WinMode, WinnerEntry } from "@/types/game";
@@ -11,6 +19,7 @@ interface PlayersMonitorProps {
   winners: WinnerEntry[];
   winMode: WinMode;
   onInspectPlayer: (player: PlayerItem) => void;
+  onRemovePlayer?: (player: PlayerItem) => Promise<void>;
   compact?: boolean;
   onViewAll?: () => void;
 }
@@ -20,10 +29,24 @@ export function PlayersMonitor({
   winners,
   winMode,
   onInspectPlayer,
+  onRemovePlayer,
   compact = false,
   onViewAll,
 }: PlayersMonitorProps) {
   const [query, setQuery] = useState("");
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const handleConfirmRemove = async (player: PlayerItem) => {
+    if (!onRemovePlayer || removingId) return;
+    setRemovingId(player.playerId);
+    try {
+      await onRemovePlayer(player);
+      setConfirmRemoveId(null);
+    } finally {
+      setRemovingId(null);
+    }
+  };
 
   const winnerByPlayerId = useMemo(() => {
     const map = new Map<string, WinnerEntry>();
@@ -172,14 +195,62 @@ export function PlayersMonitor({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onInspectPlayer(player)}
-                  title="Auditar cartón 3x3 de este jugador"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
-                >
-                  <Eye className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onInspectPlayer(player)}
+                    title="Auditar cartón 3x3 de este jugador"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                  >
+                    <Eye className="h-4 w-4" />
+                  </button>
+
+                  {onRemovePlayer &&
+                    (confirmRemoveId === player.playerId ? (
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1">
+                        <span className="text-[11px] font-semibold text-[#D9232E]">
+                          ¿Cerrar?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={removingId === player.playerId}
+                          onClick={() => handleConfirmRemove(player)}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#D9232E] px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {removingId === player.playerId ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            "Sí"
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={removingId === player.playerId}
+                          onClick={() => setConfirmRemoveId(null)}
+                          className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:text-slate-900"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={Boolean(removingId)}
+                        onClick={() => setConfirmRemoveId(player.playerId)}
+                        title="Cerrar sesión / Eliminar jugador"
+                        aria-label={`Cerrar sesión y eliminar a ${player.playerName}`}
+                        className={cn(
+                          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-[#D9232E] disabled:opacity-50",
+                          compact ? "w-8" : "px-2.5 text-xs font-semibold"
+                        )}
+                      >
+                        <UserX className="h-3.5 w-3.5" />
+                        {!compact && (
+                          <span className="hidden sm:inline">Cerrar sesión</span>
+                        )}
+                      </button>
+                    ))}
+                </div>
               </li>
             );
           })}

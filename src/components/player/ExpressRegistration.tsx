@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, Info, Loader2 } from "lucide-react";
 import { ConnectionBadge, type PollingStatus } from "@/components/ConnectionBadge";
 import type {
   BrandAssets,
@@ -22,6 +22,7 @@ interface ExpressRegistrationProps {
   onSubmit: (name: string, department: string) => Promise<boolean>;
   isSubmitting: boolean;
   joinError: string | null;
+  notice?: string | null;
   connectionStatus: PollingStatus;
   storageMode: StorageBackendMode;
 }
@@ -46,6 +47,7 @@ export function ExpressRegistration({
   onSubmit,
   isSubmitting,
   joinError,
+  notice,
   connectionStatus,
   storageMode,
 }: ExpressRegistrationProps) {
@@ -122,6 +124,16 @@ export function ExpressRegistration({
               Ingresa tus datos para recibir tu cartón 3×3.
             </p>
           </div>
+
+          {notice && (
+            <div
+              role="status"
+              className="mt-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-900"
+            >
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <span>{notice}</span>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
             <div>

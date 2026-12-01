@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { ExpressRegistration } from "@/components/player/ExpressRegistration";
@@ -82,6 +82,16 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     enabled: Boolean(activeGameId),
   });
 
+  const handleSessionClosedByAdmin = useCallback(
+    (profile: { playerName: string; department: string }) => {
+      setPlayerName((prev) => prev || profile.playerName);
+      setDepartment((prev) =>
+        prev || (profile.department === "General" ? "" : profile.department)
+      );
+    },
+    []
+  );
+
   const {
     session,
     sessionLoaded,
@@ -89,6 +99,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     isSubmittingClaim,
     hasPendingSync,
     error: joinError,
+    sessionClosedNotice,
     activePendingClaim,
     latestRejectedClaim,
     winnerEntry,
@@ -102,6 +113,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     connectionStatus,
     onPlayerJoined: upsertPlayerLocal,
     onRefreshState: refresh,
+    onSessionClosedByAdmin: handleSessionClosedByAdmin,
   });
 
   if (!resolvedGameId || !sessionLoaded) {
@@ -183,6 +195,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
       onSubmit={register}
       isSubmitting={isRegistering}
       joinError={joinError}
+      notice={sessionClosedNotice}
       connectionStatus={connectionStatus}
       storageMode={gameState.storageMode}
     />

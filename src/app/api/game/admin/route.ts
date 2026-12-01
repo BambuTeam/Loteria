@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  clearAllHistoricalWinners,
   createOrResetGame,
+  deleteHistoricalWinner,
   drawNextGameCard,
   getGameState,
+  removePlayerFromGame,
   resolvePlayerClaim,
   setGameWinMode,
   toggleHistoricalWinnerPrize,
@@ -107,6 +110,39 @@ export async function POST(request: NextRequest) {
           prizeDelivered: body.prizeDelivered,
         });
         const state = gameId ? await getGameState(gameId) : undefined;
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "DELETE_WINNER": {
+        if (!body.winnerSk) {
+          return NextResponse.json(
+            { error: "winnerSk es obligatorio para eliminar un ganador." },
+            { status: 400 }
+          );
+        }
+        const state = await deleteHistoricalWinner({
+          winnerSk: body.winnerSk,
+          gameId,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "CLEAR_ALL_WINNERS": {
+        const state = await clearAllHistoricalWinners(gameId);
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "REMOVE_PLAYER": {
+        if (!gameId || !body.playerId) {
+          return NextResponse.json(
+            { error: "gameId y playerId son obligatorios." },
+            { status: 400 }
+          );
+        }
+        const state = await removePlayerFromGame({
+          gameId,
+          playerId: body.playerId,
+        });
         return NextResponse.json({ ok: true, state });
       }
 

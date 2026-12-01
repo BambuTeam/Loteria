@@ -46,6 +46,7 @@ import type {
   AssetsCatalogPayload,
   GameStateResponse,
   LoteriaCard,
+  PlayerItem,
   WinMode,
   WinnerPlace,
 } from "@/types/game";
@@ -424,6 +425,62 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         err instanceof Error
           ? err.message
           : "No se pudo actualizar el estado del premio."
+      );
+    }
+  };
+
+  const handleDeleteWinner = async (winnerSk: string) => {
+    setActionError(null);
+    try {
+      const res = await callAdminApi({
+        action: "DELETE_WINNER",
+        gameId,
+        winnerSk,
+      });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo eliminar el registro del ganador."
+      );
+    }
+  };
+
+  const handleClearAllWinners = async () => {
+    setActionError(null);
+    try {
+      const res = await callAdminApi({
+        action: "CLEAR_ALL_WINNERS",
+        gameId,
+      });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo limpiar el historial de ganadores."
+      );
+    }
+  };
+
+  const handleRemovePlayer = async (player: PlayerItem) => {
+    setActionError(null);
+    try {
+      const res = await callAdminApi({
+        action: "REMOVE_PLAYER",
+        gameId,
+        playerId: player.playerId,
+      });
+      if (auditedPlayerId === player.playerId) {
+        setAuditedPlayerId(null);
+      }
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo cerrar la sesión del jugador."
       );
     }
   };
@@ -928,6 +985,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                       onInspectPlayer={(player) =>
                         setAuditedPlayerId(player.playerId)
                       }
+                      onRemovePlayer={handleRemovePlayer}
                     />
                   </aside>
                 </div>
@@ -946,6 +1004,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 winners={winnersList}
                 winMode={meta.winMode}
                 onInspectPlayer={(player) => setAuditedPlayerId(player.playerId)}
+                onRemovePlayer={handleRemovePlayer}
               />
             )}
 
@@ -953,6 +1012,8 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               <WinnersHistoryPanel
                 winners={historicalWinners}
                 onTogglePrizeDelivered={handleTogglePrizeDelivered}
+                onDeleteWinner={handleDeleteWinner}
+                onClearAllWinners={handleClearAllWinners}
               />
             )}
 

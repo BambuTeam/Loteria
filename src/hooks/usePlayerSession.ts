@@ -20,15 +20,28 @@ export function usePlayerSession(params: {
   connectionStatus: PollingStatus;
   onPlayerJoined: (player: PlayerItem) => void;
   onRefreshState: () => Promise<void>;
+  onSessionClosedByAdmin?: (profile: {
+    playerName: string;
+    department: string;
+  }) => void;
 }) {
-  const { gameState, gameId, connectionStatus, onPlayerJoined, onRefreshState } =
-    params;
+  const {
+    gameState,
+    gameId,
+    connectionStatus,
+    onPlayerJoined,
+    onRefreshState,
+    onSessionClosedByAdmin,
+  } = params;
   const [session, setSession] = useState<StoredPlayerSession | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [isSubmittingClaim, setIsSubmittingClaim] = useState(false);
   const [hasPendingSync, setHasPendingSync] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionClosedNotice, setSessionClosedNotice] = useState<string | null>(
+    null
+  );
   const [dismissedRejectionAt, setDismissedRejectionAt] = useState<number | null>(
     null
   );
@@ -37,6 +50,11 @@ export function usePlayerSession(params: {
   const isRegisteringRef = useRef(false);
   // Grace window right after joining so an in-flight stale poll NEVER wipes the new carton
   const justJoinedUntilRef = useRef<number>(0);
+  const joinedAtServerTimeRef = useRef<number>(0);
+  const onSessionClosedRef = useRef(onSessionClosedByAdmin);
+  useEffect(() => {
+    onSessionClosedRef.current = onSessionClosedByAdmin;
+  }, [onSessionClosedByAdmin]);
 
   // Hydrate persisted mobile session strictly on client
   useEffect(() => {
@@ -86,12 +104,29 @@ export function usePlayerSession(params: {
       return;
     }
 
-    // Only expire missing player AFTER the join grace window has passed
+    // Once confirmed by a fresh server poll after joining, clear grace window so an immediate admin kick takes effect right away
+    if (
+      serverPlayer &&
+      Date.now() < justJoinedUntilRef.current &&
+      gameState.serverTime > joinedAtServerTimeRef.current
+    ) {
+      justJoinedUntilRef.current = 0;
+    }
+
+    // Only expire missing player AFTER the join grace window has passed (same round -> removed by admin)
     if (connectionStatus === "connected" && !serverPlayer && !withinJoinGrace) {
+      const removedProfile = {
+        playerName: session.playerName,
+        department: session.department,
+      };
       setSession(null);
       savePlayerSessionLocal(null);
       setHasPendingSync(false);
       pendingMarksRef.current = null;
+      setSessionClosedNotice(
+        "Tu sesión de cartón fue cerrada por el administrador. Puedes generar un nuevo cartón."
+      );
+      onSessionClosedRef.current?.(removedProfile);
       return;
     }
 
@@ -173,6 +208,7 @@ export function usePlayerSession(params: {
     async (playerName: string, department: string): Promise<boolean> => {
       if (!effectiveGameId || isRegisteringRef.current) return false;
       setError(null);
+      setSessionClosedNotice(null);
       isRegisteringRef.current = true;
       setIsRegistering(true);
 
@@ -228,6 +264,7 @@ export function usePlayerSession(params: {
 
         // 1. Set 12s grace window & optimistically add player to polled gameState
         justJoinedUntilRef.current = now + 12000;
+        joinedAtServerTimeRef.current = gameState?.serverTime ?? 0;
         onPlayerJoined(json.player);
 
         // 2. Persist in localStorage & transition immediately to the 3x3 board
@@ -387,6 +424,7 @@ export function usePlayerSession(params: {
     isSubmittingClaim,
     hasPendingSync,
     error,
+    sessionClosedNotice,
     activePendingClaim,
     latestRejectedClaim,
     winnerEntry,

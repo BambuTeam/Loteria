@@ -1,5 +1,6 @@
 import {
   BatchWriteCommand,
+  DeleteCommand,
   type DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
@@ -193,6 +194,327 @@ export async function toggleHistoricalWinnerPrize(params: {
   }
 
   return listHistoricalWinners();
+}
+
+async function batchDeleteKeys(
+  doc: DynamoDBDocumentClient,
+  keys: Array<{ PK: string; SK: string }>
+): Promise<void> {
+  if (keys.length === 0) return;
+
+  if (keys.length === 1) {
+    await doc.send(
+      new DeleteCommand({
+        TableName: TABLE_NAME,
+        Key: keys[0],
+      })
+    );
+    return;
+  }
+
+  for (let i = 0; i < keys.length; i += 25) {
+    const chunk = keys.slice(i, i + 25);
+    await doc.send(
+      new BatchWriteCommand({
+        RequestItems: {
+          [TABLE_NAME]: chunk.map((key) => ({
+            DeleteRequest: { Key: key },
+          })),
+        },
+      })
+    );
+  }
+}
+
+async function removePlayersFromGameWinners(params: {
+  doc: DynamoDBDocumentClient | null;
+  gameId: string;
+  playerIdsToRemove: Set<string> | "ALL";
+}): Promise<void> {
+  const cleanId = sanitizeGameId(params.gameId);
+  if (!cleanId) return;
+
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+  let meta: GameMetadataItem | null = null;
+
+  if (params.doc) {
+    const res = await params.doc.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+      })
+    );
+    meta = (res.Item as GameMetadataItem) ?? null;
+  } else {
+    meta =
+      (getMemTable().get(pk)?.get("METADATA") as GameMetadataItem) ?? null;
+  }
+
+  if (!meta) return;
+
+  const currentWinners = meta.winners ?? {};
+  const entries = Object.entries(currentWinners);
+  if (entries.length === 0) return;
+
+  const removeSet = params.playerIdsToRemove;
+  const filteredEntries =
+    removeSet === "ALL"
+      ? []
+      : entries.filter(([, entry]) => !removeSet.has(entry.playerId));
+
+  if (filteredEntries.length === entries.length) return;
+
+  const nextWinners: Record<string, WinnerEntry> = {};
+  filteredEntries.forEach(([, entry], idx) => {
+    const place = (idx + 1) as WinnerPlace;
+    nextWinners[String(place)] = { ...entry, place };
+  });
+
+  const shouldReopen =
+    Object.keys(nextWinners).length === 0 &&
+    meta.status === "FINISHED" &&
+    (meta.remainingDeck?.length ?? 0) > 0;
+  const nextStatus = shouldReopen
+    ? (meta.calledCards?.length ?? 0) > 0
+      ? "PLAYING"
+      : "WAITING"
+    : meta.status;
+
+  if (params.doc) {
+    await params.doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+        UpdateExpression:
+          "SET winners = :w, #st = :status, updatedAt = :now",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":w": nextWinners,
+          ":status": nextStatus,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    getMemPartition(pk).set("METADATA", {
+      ...meta,
+      winners: nextWinners,
+      status: nextStatus,
+      updatedAt: now,
+    });
+  }
+}
+
+/**
+ * DELETE_WINNER (Admin):
+ * Deletes a single historical winner record from `EVENT#TRITECH_LOTERIA`
+ * and removes them from `METADATA.winners` if they belong to the active round.
+ */
+export async function deleteHistoricalWinner(params: {
+  winnerSk: string;
+  gameId?: string;
+}): Promise<GameStateResponse | undefined> {
+  const winnerSk = params.winnerSk.trim();
+  if (!winnerSk.startsWith("WINNER#")) {
+    throw new Error("Identificador de ganador histórico inválido.");
+  }
+
+  const doc = getDynamoDocClient();
+  let existingRecord: HistoricalWinnerItem | null = null;
+
+  if (doc) {
+    const existingRes = await doc.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: EVENT_WINNERS_PK, SK: winnerSk },
+      })
+    );
+    existingRecord = (existingRes.Item as HistoricalWinnerItem) ?? null;
+
+    await doc.send(
+      new DeleteCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: EVENT_WINNERS_PK, SK: winnerSk },
+      })
+    );
+  } else {
+    const partition = getMemTable().get(EVENT_WINNERS_PK);
+    existingRecord =
+      (partition?.get(winnerSk) as HistoricalWinnerItem | undefined) ?? null;
+    partition?.delete(winnerSk);
+  }
+
+  const parts = winnerSk.split("#");
+  const playerIdFromSk = parts.length >= 3 ? parts.slice(2).join("#") : "";
+  const targetPlayerId = existingRecord?.playerId || playerIdFromSk;
+  const targetGameId = sanitizeGameId(
+    params.gameId || existingRecord?.gameId || ""
+  );
+
+  if (targetGameId && targetPlayerId) {
+    await removePlayersFromGameWinners({
+      doc,
+      gameId: targetGameId,
+      playerIdsToRemove: new Set([targetPlayerId]),
+    });
+  }
+
+  return targetGameId ? getGameState(targetGameId) : undefined;
+}
+
+/**
+ * CLEAR_ALL_WINNERS (Admin):
+ * Deletes every historical winner record under `PK: EVENT#TRITECH_LOTERIA`
+ * and cleans `METADATA.winners` for the current gameId (if provided).
+ */
+export async function clearAllHistoricalWinners(
+  gameId?: string
+): Promise<GameStateResponse | undefined> {
+  const doc = getDynamoDocClient();
+
+  if (doc) {
+    const keysToDelete: Array<{ PK: string; SK: string }> = [];
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ProjectionExpression: "PK, SK",
+          ExpressionAttributeValues: {
+            ":pk": EVENT_WINNERS_PK,
+            ":prefix": "WINNER#",
+          },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        keysToDelete.push({
+          PK: String(item.PK),
+          SK: String(item.SK),
+        });
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+
+    await batchDeleteKeys(doc, keysToDelete);
+  } else {
+    const partition = getMemTable().get(EVENT_WINNERS_PK);
+    if (partition) {
+      for (const sk of Array.from(partition.keys())) {
+        if (sk.startsWith("WINNER#")) {
+          partition.delete(sk);
+        }
+      }
+    }
+  }
+
+  const cleanId = sanitizeGameId(gameId ?? "");
+  if (cleanId) {
+    await removePlayersFromGameWinners({
+      doc,
+      gameId: cleanId,
+      playerIdsToRemove: "ALL",
+    });
+    return getGameState(cleanId);
+  }
+
+  return undefined;
+}
+
+/**
+ * REMOVE_PLAYER (Admin):
+ * Deletes `PLAYER#${playerId}`, releases `SIG#${signature}`, frees all 8
+ * `LINE#...` winning line locks and any `DEVICE#...` lock owned by that player,
+ * and removes them from `METADATA.winners` if applicable.
+ */
+export async function removePlayerFromGame(params: {
+  gameId: string;
+  playerId: string;
+}): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(params.gameId);
+  const cleanPlayerId = params.playerId.trim();
+  if (!cleanId || !cleanPlayerId) {
+    throw new Error("gameId y playerId son obligatorios.");
+  }
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const playerSk = `PLAYER#${cleanPlayerId}`;
+
+  if (doc) {
+    const playerRes = await doc.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: playerSk },
+      })
+    );
+    const player = (playerRes.Item as PlayerItem | undefined) ?? null;
+
+    const keysToDelete = new Map<string, { PK: string; SK: string }>();
+    keysToDelete.set(playerSk, { PK: pk, SK: playerSk });
+    if (player?.signature) {
+      const sigSk = `SIG#${player.signature}`;
+      keysToDelete.set(sigSk, { PK: pk, SK: sigSk });
+    }
+
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk",
+          ProjectionExpression: "PK, SK, playerId",
+          ExpressionAttributeValues: { ":pk": pk },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const sk = String(item.SK ?? "");
+        const ownerId = String(item.playerId ?? "");
+        if (
+          ownerId === cleanPlayerId &&
+          (sk.startsWith("SIG#") ||
+            sk.startsWith("LINE#") ||
+            sk.startsWith("DEVICE#"))
+        ) {
+          keysToDelete.set(sk, { PK: pk, SK: sk });
+        }
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+
+    await batchDeleteKeys(doc, Array.from(keysToDelete.values()));
+  } else {
+    const partition = getMemTable().get(pk);
+    if (partition) {
+      const player = partition.get(playerSk) as PlayerItem | undefined;
+      partition.delete(playerSk);
+      if (player?.signature) {
+        partition.delete(`SIG#${player.signature}`);
+      }
+      for (const [sk, item] of Array.from(partition.entries())) {
+        if (
+          (sk.startsWith("SIG#") ||
+            sk.startsWith("LINE#") ||
+            sk.startsWith("DEVICE#")) &&
+          "playerId" in item &&
+          item.playerId === cleanPlayerId
+        ) {
+          partition.delete(sk);
+        }
+      }
+    }
+  }
+
+  await removePlayersFromGameWinners({
+    doc,
+    gameId: cleanId,
+    playerIdsToRemove: new Set([cleanPlayerId]),
+  });
+
+  return getGameState(cleanId);
 }
 
 // ============================================================================
