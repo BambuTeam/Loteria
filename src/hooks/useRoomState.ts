@@ -13,7 +13,9 @@ export function useGamePolling(params: {
   const [data, setData] = useState<GameStateResponse | null>(null);
   const [loading, setLoading] = useState(Boolean(gameId && enabled));
   const [status, setStatus] = useState<PollingStatus>("connecting");
+  const [pollError, setPollError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const consecutiveErrorsRef = useRef(0);
 
   const fetchState = useCallback(
     async (isInitial = false) => {
@@ -29,13 +31,20 @@ export function useGamePolling(params: {
           }
         );
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(errBody.error || `HTTP ${res.status}`);
         }
         const json = (await res.json()) as GameStateResponse;
         setData(json);
         setStatus("connected");
-      } catch {
+        setPollError(null);
+        consecutiveErrorsRef.current = 0;
+      } catch (err) {
+        consecutiveErrorsRef.current += 1;
         setStatus("offline");
+        setPollError(err instanceof Error ? err.message : "Error de conexión");
       } finally {
         setLoading(false);
         inFlightRef.current = false;
@@ -53,10 +62,17 @@ export function useGamePolling(params: {
 
     setLoading(true);
     setStatus("connecting");
+    consecutiveErrorsRef.current = 0;
     fetchState(true);
 
+    let tickCount = 0;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      tickCount += 1;
+      // Back off polling (every 4th tick) when server is returning repeated 500 errors
+      if (consecutiveErrorsRef.current >= 2 && tickCount % 4 !== 0) {
         return;
       }
       fetchState(false);
@@ -89,6 +105,7 @@ export function useGamePolling(params: {
     data,
     loading,
     status,
+    pollError,
     refresh: () => fetchState(true),
     replaceData,
   };

@@ -15,6 +15,7 @@ import {
 import {
   AWS_REGION,
   TABLE_NAME,
+  buildDynamoNotFoundDiagnostic,
   getDynamoDocClient as getRawDynamoDocClient,
 } from "@/lib/dynamodb";
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
@@ -59,13 +60,12 @@ function getDynamoDocClient(): DynamoDBDocumentClient | null {
           } catch (err) {
             const name = (err as { name?: string })?.name;
             if (name === "ResourceNotFoundException") {
+              const diag = await buildDynamoNotFoundDiagnostic();
               console.error(
-                `[DynamoDB ResourceNotFoundException] TABLE_NAME="${TABLE_NAME}" AWS_REGION="${AWS_REGION}"`,
+                `[DynamoDB ResourceNotFoundException] TABLE_NAME="${TABLE_NAME}" AWS_REGION="${AWS_REGION}" DIAG="${diag}"`,
                 err
               );
-              throw new Error(
-                `Tabla "${TABLE_NAME}" no encontrada en región "${AWS_REGION}" o falta permiso IAM`
-              );
+              throw new Error(diag);
             }
             throw err;
           }

@@ -131,6 +131,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     data: gameState,
     loading,
     status: connectionStatus,
+    pollError,
     replaceData,
   } = useGamePolling({
     gameId,
@@ -634,9 +635,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
-        {actionError && (
+        {(actionError || pollError) && (
           <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-[#D9232E]">
-            {actionError}
+            {actionError || pollError}
           </div>
         )}
 
