@@ -5,11 +5,14 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Eye,
+  EyeOff,
   Grid3X3,
   Loader2,
   Maximize,
   Minimize,
   Minus,
+  Shuffle,
   Trophy,
   Users,
   Volume2,
@@ -20,12 +23,22 @@ import { CardVisual } from "@/components/CardVisual";
 import { useGamePolling } from "@/hooks/useRoomState";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { buildCardMap, formatWinModeLabel } from "@/lib/gameLogic";
-import { playCardReveal, playWinnerFanfare } from "@/lib/sound";
+import {
+  playCardReveal,
+  playRouletteTick,
+  playWinnerFanfare,
+} from "@/lib/sound";
 import { speakCardAnnouncement, stopSpeech } from "@/lib/speech";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
 import type { AssetsCatalogPayload, WinnerEntry } from "@/types/game";
 
 const DEFAULT_PROJECTOR_GAME_ID = "tritech-2026";
+
+// Natural deceleration schedule (~1.4s total): 75ms -> 110ms -> 190ms
+const ROULETTE_TICK_DELAYS_MS = [
+  0, 75, 155, 245, 345, 455, 580, 720, 880, 1060, 1250,
+];
+const ROULETTE_REVEAL_MS = 1420;
 
 function sanitizeGameParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -52,15 +65,30 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [qrExpanded, setQrExpanded] = useState(true);
   const [activeCelebration, setActiveCelebration] = useState<WinnerEntry | null>(
     null
   );
 
+  // Roulette / shuffle animation state
+  const [isShuffling, setIsShuffling] = useState(false);
+  const [shuffleCardId, setShuffleCardId] = useState<string | null>(null);
+  const [shuffleStep, setShuffleStep] = useState(0);
+  const [revealedCardId, setRevealedCardId] = useState<string | null>(null);
+  const [revealedTurn, setRevealedTurn] = useState(0);
+
   const hideControlsTimerRef = useRef<number | null>(null);
   const celebrationTimerRef = useRef<number | null>(null);
-  const lastAnnouncedCardKeyRef = useRef<string | null>(null);
+  const shuffleTimersRef = useRef<number[]>([]);
+  const prevCalledLengthRef = useRef<number>(0);
+  const prevRoundIdRef = useRef<string | null>(null);
   const seenWinnerKeysRef = useRef<Set<string>>(new Set());
   const hasSeededInitialStateRef = useRef(false);
+  const voiceEnabledRef = useRef(voiceEnabled);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
 
   const { data: gameState, loading } = useGamePolling({
     gameId: activeGameId,
@@ -107,6 +135,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
   useEffect(() => {
     return () => {
+      shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
       if (celebrationTimerRef.current) {
         window.clearTimeout(celebrationTimerRef.current);
       }
@@ -122,32 +151,22 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const meta = gameState?.exists ? gameState.metadata : null;
   const playersCount = gameState?.players.length ?? 0;
 
-  const currentCard = useMemo(() => {
-    if (!meta?.currentCardId) return null;
-    return cardMap.get(meta.currentCardId) ?? null;
-  }, [meta?.currentCardId, cardMap]);
-
-  const recentCalledCards = useMemo(() => {
-    if (!meta) return [];
-    return [...meta.calledCards]
-      .map((cardId, idx) => ({
-        cardId,
-        turn: idx + 1,
-        card: cardMap.get(cardId),
-      }))
-      .reverse();
-  }, [meta, cardMap]);
-
+  // Detect new cards drawn via polling -> trigger 1.4s roulette shuffle + auto-collapse QR on Card #1
   useEffect(() => {
     if (!meta) return;
 
-    const cardKey = meta.currentCardId
-      ? `${meta.activeRoundId}_${meta.calledCards.length}_${meta.currentCardId}`
-      : null;
+    const currentLen = meta.calledCards.length;
+    const roundId = meta.activeRoundId;
+    const latestCardId = meta.currentCardId;
 
+    // Initial hydration: render current state cleanly without spurious roulette
     if (!hasSeededInitialStateRef.current) {
       hasSeededInitialStateRef.current = true;
-      lastAnnouncedCardKeyRef.current = cardKey;
+      prevCalledLengthRef.current = currentLen;
+      prevRoundIdRef.current = roundId;
+      setRevealedCardId(latestCardId);
+      setRevealedTurn(currentLen);
+      setQrExpanded(currentLen === 0);
       for (const w of Object.values(meta.winners)) {
         seenWinnerKeysRef.current.add(
           `${meta.activeRoundId}_${w.place}_${w.confirmedAt}`
@@ -156,15 +175,83 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       return;
     }
 
-    if (cardKey && cardKey !== lastAnnouncedCardKeyRef.current) {
-      lastAnnouncedCardKeyRef.current = cardKey;
+    // Round reset or cleared deck -> reset stage and re-open QR for attendees
+    if (roundId !== prevRoundIdRef.current || currentLen === 0) {
+      shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
+      shuffleTimersRef.current = [];
+      prevRoundIdRef.current = roundId;
+      prevCalledLengthRef.current = currentLen;
+      setIsShuffling(false);
+      setShuffleCardId(null);
+      setRevealedCardId(currentLen > 0 ? latestCardId : null);
+      setRevealedTurn(currentLen);
       setActiveCelebration(null);
-      if (currentCard && voiceEnabled) {
-        playCardReveal(true);
-        speakCardAnnouncement(currentCard.nombre, { enabled: true });
-      }
+      setQrExpanded(currentLen === 0);
+      return;
     }
-  }, [meta, currentCard, voiceEnabled]);
+
+    // A brand-new card entered calledCards -> auto-collapse QR on Card #1 and spin visual roulette
+    if (currentLen > prevCalledLengthRef.current && latestCardId) {
+      const wasFirstCard = prevCalledLengthRef.current === 0;
+      prevCalledLengthRef.current = currentLen;
+      prevRoundIdRef.current = roundId;
+
+      if (wasFirstCard) {
+        setQrExpanded(false);
+      }
+
+      setActiveCelebration(null);
+
+      // Clear any previous in-flight shuffle timers
+      shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
+      shuffleTimersRef.current = [];
+
+      // Build random decoy pool excluding target card so final reveal pops clearly
+      const allIds = initialAssets.elementos.map((c) => c.id);
+      const decoyPool = allIds.filter((id) => id !== latestCardId);
+      const pool = decoyPool.length > 0 ? decoyPool : allIds;
+
+      // Pick first frame synchronously to avoid a 1-frame flash before timer 0
+      const firstCandidate = pool[Math.floor(Math.random() * pool.length)];
+      let lastPicked = firstCandidate;
+      setShuffleCardId(firstCandidate);
+      setShuffleStep((s) => s + 1);
+      setIsShuffling(true);
+      if (voiceEnabledRef.current) {
+        playRouletteTick(true);
+      }
+
+      ROULETTE_TICK_DELAYS_MS.slice(1).forEach((delay) => {
+        const timerId = window.setTimeout(() => {
+          let candidate = pool[Math.floor(Math.random() * pool.length)];
+          if (pool.length > 1 && candidate === lastPicked) {
+            candidate = pool[(pool.indexOf(candidate) + 1) % pool.length];
+          }
+          lastPicked = candidate;
+          setShuffleCardId(candidate);
+          setShuffleStep((s) => s + 1);
+          if (voiceEnabledRef.current) {
+            playRouletteTick(true);
+          }
+        }, delay);
+        shuffleTimersRef.current.push(timerId);
+      });
+
+      const revealTimer = window.setTimeout(() => {
+        setIsShuffling(false);
+        setShuffleCardId(null);
+        setRevealedCardId(latestCardId);
+        setRevealedTurn(currentLen);
+
+        const targetCard = cardMap.get(latestCardId);
+        if (targetCard && voiceEnabledRef.current) {
+          playCardReveal(true);
+          speakCardAnnouncement(targetCard.nombre, { enabled: true });
+        }
+      }, ROULETTE_REVEAL_MS);
+      shuffleTimersRef.current.push(revealTimer);
+    }
+  }, [meta, initialAssets.elementos, cardMap]);
 
   useEffect(() => {
     if (!meta || !hasSeededInitialStateRef.current) return;
@@ -179,7 +266,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         seenWinnerKeysRef.current.add(key);
         setActiveCelebration(winner);
         fireWinnerConfetti("projector");
-        if (voiceEnabled) {
+        if (voiceEnabledRef.current) {
           playWinnerFanfare(true);
           speakCardAnnouncement(
             `Tenemos Lotería. ${formatPlaceLabel(winner.place)} para ${winner.playerName}`,
@@ -195,7 +282,33 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         break;
       }
     }
-  }, [meta, voiceEnabled]);
+  }, [meta]);
+
+  const shuffleCard = useMemo(() => {
+    if (!shuffleCardId) return null;
+    return cardMap.get(shuffleCardId) ?? null;
+  }, [shuffleCardId, cardMap]);
+
+  const displayedCard = useMemo(() => {
+    if (!revealedCardId) return null;
+    return cardMap.get(revealedCardId) ?? null;
+  }, [revealedCardId, cardMap]);
+
+  // While shuffling, avoid spoiling the upcoming card in the history list
+  const visibleHistoryCards = useMemo(() => {
+    if (!meta) return [];
+    const limit = isShuffling
+      ? Math.max(0, meta.calledCards.length - 1)
+      : meta.calledCards.length;
+    return meta.calledCards
+      .slice(0, limit)
+      .map((cardId, idx) => ({
+        cardId,
+        turn: idx + 1,
+        card: cardMap.get(cardId),
+      }))
+      .reverse();
+  }, [meta, isShuffling, cardMap]);
 
   const toggleFullscreen = async () => {
     try {
@@ -233,70 +346,25 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       <main className="relative flex min-h-dvh flex-col overflow-hidden bg-[#F8FAFC]">
         <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-        <motion.div
-          aria-hidden="true"
-          animate={{ rotate: [-1.5, 1.5, -1.5] }}
-          transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-          style={{ transformOrigin: "top center" }}
-          className="pointer-events-none absolute top-0 right-6 z-20 select-none"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={initialAssets.brand.christmasOrnaments}
-            alt=""
-            draggable={false}
-            className="h-24 w-auto object-contain xl:h-28"
-          />
-        </motion.div>
-
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="pointer-events-none mb-3 select-none">
-            <Image
-              src={initialAssets.brand.christmasGarland}
-              alt=""
-              width={560}
-              height={315}
-              sizes="340px"
-              priority
-              draggable={false}
-              className="h-auto w-72 object-contain sm:w-80"
-            />
-          </div>
-
-          <div className="flex items-center gap-5 rounded-3xl border border-[#D4AF37]/40 bg-white px-8 py-5 shadow-soft">
+        <div className="relative z-10 flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <div className="flex items-center gap-5 rounded-3xl border border-slate-200/90 bg-white px-8 py-5 shadow-soft">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
               alt="Grupo Tritech"
-              className="h-12 w-auto object-contain"
+              className="h-11 w-auto object-contain"
             />
-            <div className="h-10 w-px bg-slate-200" />
+            <div className="h-9 w-px bg-slate-200" />
             <Image
               src={initialAssets.brand.anniversarySeal}
               alt="50+ años"
-              width={52}
-              height={52}
-              className="h-12 w-12 object-contain"
+              width={48}
+              height={48}
+              className="h-11 w-11 object-contain"
             />
           </div>
 
-          <div className="mt-6 flex items-center justify-center gap-6 sm:gap-10">
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45 }}
-            >
-              <Image
-                src={initialAssets.brand.christmasDrumTree}
-                alt="Tambor navideño"
-                width={220}
-                height={220}
-                sizes="112px"
-                draggable={false}
-                className="h-24 w-24 object-contain sm:h-28 sm:w-28"
-              />
-            </motion.div>
-
+          <div className="mt-6 flex justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.christmasTitle}
@@ -304,25 +372,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               draggable={false}
               className="h-16 w-auto object-contain sm:h-20"
             />
-
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.1 }}
-            >
-              <Image
-                src={initialAssets.brand.christmasLantern}
-                alt="Farolito navideño"
-                width={220}
-                height={220}
-                sizes="112px"
-                draggable={false}
-                className="h-24 w-24 object-contain sm:h-28 sm:w-28"
-              />
-            </motion.div>
           </div>
 
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-5 text-3xl font-bold tracking-tight text-slate-900">
             Lotería Grupo Tritech
           </h1>
           <p className="mt-2 max-w-md text-base text-slate-500">
@@ -334,41 +386,47 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           </p>
         </div>
 
-        {/* Bottom-left & bottom-right pine corners (Adorno2) */}
+        {/* Minimalist bottom corners ONLY */}
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed bottom-0 left-0 z-10 select-none opacity-90"
+          className="pointer-events-none fixed bottom-3 left-4 z-0 select-none opacity-95"
         >
           <Image
-            src={initialAssets.brand.christmasCorner}
+            src={initialAssets.brand.christmasDrumTree}
             alt=""
-            width={280}
-            height={280}
-            sizes="144px"
+            width={220}
+            height={220}
+            sizes="112px"
             draggable={false}
-            className="h-28 w-28 object-contain xl:h-36 xl:w-36"
+            className="h-24 w-24 object-contain xl:h-28 xl:w-28"
           />
         </div>
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed right-0 bottom-0 z-10 select-none opacity-90"
+          className="pointer-events-none fixed right-0 bottom-0 z-0 select-none opacity-90"
         >
           <Image
             src={initialAssets.brand.christmasCorner}
             alt=""
-            width={280}
-            height={280}
-            sizes="144px"
+            width={240}
+            height={240}
+            sizes="128px"
             draggable={false}
-            className="h-28 w-28 scale-x-[-1] object-contain xl:h-36 xl:w-36"
+            className="h-28 w-28 scale-x-[-1] object-contain xl:h-32 xl:w-32"
           />
         </div>
       </main>
     );
   }
 
-  const isWaiting = meta.status === "WAITING" || meta.calledCards.length === 0;
-  const calledCount = meta.calledCards.length;
+  const isWaiting =
+    !isShuffling &&
+    (meta.status === "WAITING" ||
+      meta.calledCards.length === 0 ||
+      !displayedCard);
+  const headerCalledCount = isShuffling
+    ? Math.max(0, meta.calledCards.length - 1)
+    : meta.calledCards.length;
   const totalCount = meta.totalDeckCount;
   const winnersList = Object.values(meta.winners).sort(
     (a, b) => a.place - b.place
@@ -380,26 +438,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
       <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-      {/* Hanging Christmas Ornaments — clean top-right canvas detail */}
-      <motion.div
-        aria-hidden="true"
-        animate={{ rotate: [-1.5, 1.5, -1.5] }}
-        transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-        style={{ transformOrigin: "top center" }}
-        className="pointer-events-none fixed top-0 right-4 z-20 select-none xl:right-6"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={initialAssets.brand.christmasOrnaments}
-          alt=""
-          draggable={false}
-          className="h-20 w-auto object-contain xl:h-24"
-        />
-      </motion.div>
-
-      {/* Minimalist 16:9 Header */}
-      <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-x-5 gap-y-3 pr-16 sm:pr-20 xl:pr-24">
+      {/* Clean Minimalist 16:9 Header — Zero floating clutter */}
+      <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-3 sm:px-7">
+        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-x-5 gap-y-3">
           <div className="flex items-center gap-3.5 sm:gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -450,7 +491,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 Cartas
               </p>
               <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 xl:text-3xl">
-                {calledCount}{" "}
+                {headerCalledCount}{" "}
                 <span className="text-slate-400">/ {totalCount}</span>
               </p>
             </div>
@@ -461,23 +502,25 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
       {/* Main 16:9 Split Grid — 70% Left / 30% Right */}
       <main className="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-5 p-5 lg:min-h-0 lg:grid-cols-[7fr_3fr]">
-        {/* LEFT 70%: Active Card Stage */}
-        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-[#D4AF37]/40 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
-          {/* Gala pine corners anchored cleanly to bottom corners of stage (Adorno2) */}
+        {/* LEFT 70%: Clean Active Card & Roulette Stage */}
+        <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
+          {/* Discreet bottom-left corporate Christmas drum tree */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-2 -left-2 z-0 select-none opacity-90"
+            className="pointer-events-none absolute bottom-3 left-4 z-0 select-none opacity-95"
           >
             <Image
-              src={initialAssets.brand.christmasCorner}
+              src={initialAssets.brand.christmasDrumTree}
               alt=""
-              width={280}
-              height={280}
-              sizes="(min-width: 1280px) 152px, 112px"
+              width={220}
+              height={220}
+              sizes="112px"
               draggable={false}
-              className="h-28 w-28 object-contain xl:h-38 xl:w-38"
+              className="h-24 w-24 object-contain xl:h-28 xl:w-28"
             />
           </div>
+
+          {/* Single discreet bottom-right pine corner (Adorno2) */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-2 -bottom-2 z-0 select-none opacity-90"
@@ -485,90 +528,86 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             <Image
               src={initialAssets.brand.christmasCorner}
               alt=""
-              width={280}
-              height={280}
-              sizes="(min-width: 1280px) 152px, 112px"
+              width={240}
+              height={240}
+              sizes="128px"
               draggable={false}
-              className="h-28 w-28 scale-x-[-1] object-contain xl:h-38 xl:w-38"
+              className="h-28 w-28 scale-x-[-1] object-contain xl:h-32 xl:w-32"
             />
           </div>
 
           <AnimatePresence mode="wait">
-            {isWaiting || !currentCard ? (
+            {isShuffling && shuffleCard ? (
               <motion.div
-                key="waiting-stage"
+                key="roulette-stage"
                 initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.28 }}
-                className="relative z-10 flex max-w-2xl flex-col items-center text-center"
+                transition={{ duration: 0.16 }}
+                className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center"
               >
-                <div className="flex items-end justify-center gap-6 sm:gap-10">
-                  <motion.div
-                    initial={{ opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.45 }}
-                  >
-                    <Image
-                      src={initialAssets.brand.christmasDrumTree}
-                      alt="Tambor navideño"
-                      width={280}
-                      height={280}
-                      sizes="(min-width: 1280px) 152px, 112px"
-                      priority
-                      draggable={false}
-                      className="h-28 w-28 object-contain xl:h-36 xl:w-36"
-                    />
-                  </motion.div>
+                <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-sm font-semibold text-[#1D4ED8] xl:text-base">
+                  <Shuffle className="h-4 w-4 animate-spin" />
+                  Mezclando tómbola...
+                </span>
 
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="flex items-center gap-4">
-                      <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5 xl:h-24 xl:w-24">
-                        <Image
-                          src={initialAssets.brand.isotipo}
-                          alt="Grupo Tritech"
-                          width={96}
-                          height={96}
-                          className="h-full w-full object-contain"
-                        />
-                      </div>
+                {/* Vertical Slot Roulette Frame */}
+                <div className="relative my-6 flex h-60 w-60 items-center justify-center overflow-hidden rounded-[2rem] border-2 border-[#D4AF37]/50 bg-[#F8FAFC] p-5 shadow-inner sm:h-68 sm:w-68 xl:h-84 xl:w-84">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.div
+                      key={`slot-${shuffleStep}-${shuffleCard.id}`}
+                      initial={{ y: 42, opacity: 0.25, scale: 0.9 }}
+                      animate={{ y: 0, opacity: 1, scale: 1 }}
+                      exit={{ y: -42, opacity: 0.15, scale: 0.9 }}
+                      transition={{ duration: 0.09, ease: "easeOut" }}
+                      className="flex h-full w-full items-center justify-center"
+                    >
                       <Image
-                        src={initialAssets.brand.anniversarySeal}
-                        alt="50+ años"
-                        width={96}
-                        height={96}
-                        className="h-20 w-20 object-contain xl:h-24 xl:w-24"
+                        src={shuffleCard.imagen}
+                        alt={shuffleCard.nombre}
+                        width={420}
+                        height={420}
+                        sizes="(min-width: 1280px) 320px, 240px"
+                        priority
+                        draggable={false}
+                        className="h-full w-full object-contain"
                       />
-                    </div>
-                  </div>
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
 
-                  <motion.div
-                    initial={{ opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.45, delay: 0.1 }}
-                  >
-                    <Image
-                      src={initialAssets.brand.christmasLantern}
-                      alt="Farolito navideño"
-                      width={280}
-                      height={280}
-                      sizes="(min-width: 1280px) 152px, 112px"
-                      priority
-                      draggable={false}
-                      className="h-28 w-28 object-contain xl:h-36 xl:w-36"
-                    />
-                  </motion.div>
+                <p className="text-2xl font-semibold tracking-tight text-slate-400 xl:text-3xl">
+                  {shuffleCard.nombre}
+                </p>
+              </motion.div>
+            ) : isWaiting || !displayedCard ? (
+              <motion.div
+                key="waiting-stage"
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ duration: 0.25 }}
+                className="relative z-10 flex max-w-xl flex-col items-center text-center"
+              >
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/90 bg-[#F8FAFC] p-3 shadow-soft">
+                  <Image
+                    src={initialAssets.brand.isotipo}
+                    alt="Grupo Tritech"
+                    width={64}
+                    height={64}
+                    className="h-full w-full object-contain"
+                  />
                 </div>
 
                 <p className="mt-6 text-sm font-semibold uppercase tracking-widest text-[#1D4ED8]">
                   Ronda {meta.roundNumber} · {formatWinModeLabel(meta.winMode)}
                 </p>
 
-                <h1 className="mt-2 text-4xl font-bold tracking-tight text-slate-900 xl:text-5xl">
-                  Escanea el QR para comenzar
+                <h1 className="mt-2.5 text-4xl font-bold tracking-tight text-slate-900 xl:text-5xl">
+                  Listos para comenzar
                 </h1>
                 <p className="mt-3 text-lg text-slate-500 xl:text-xl">
-                  Cada participante recibe un cartón 3×3 único en su celular.
+                  Escanea el QR para unirte y recibir tu cartón 3×3 único.
                 </p>
 
                 <div className="mt-7 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
@@ -581,21 +620,25 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               </motion.div>
             ) : (
               <motion.div
-                key={`active-card-${currentCard.id}-${calledCount}`}
-                initial={{ opacity: 0, scale: 0.94 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ type: "spring", stiffness: 320, damping: 28 }}
+                key={`revealed-card-${displayedCard.id}-${revealedTurn}`}
+                initial={{ opacity: 0, scale: 0.88 }}
+                animate={{ opacity: 1, scale: [0.88, 1.04, 1] }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{
+                  duration: 0.45,
+                  times: [0, 0.62, 1],
+                  ease: [0.22, 1, 0.36, 1],
+                }}
                 className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center"
               >
-                <span className="rounded-xl bg-[#D9232E] px-4 py-1.5 font-mono text-base font-bold tabular-nums text-white xl:text-lg">
-                  Carta #{calledCount}
+                <span className="rounded-xl bg-[#C8102E] px-4 py-1.5 font-mono text-base font-bold tabular-nums text-white shadow-soft xl:text-lg">
+                  Carta #{revealedTurn}
                 </span>
 
                 <div className="my-6 flex h-56 w-56 items-center justify-center sm:h-64 sm:w-64 xl:h-80 xl:w-80 2xl:h-96 2xl:w-96">
                   <Image
-                    src={currentCard.imagen}
-                    alt={currentCard.nombre}
+                    src={displayedCard.imagen}
+                    alt={displayedCard.nombre}
                     width={480}
                     height={480}
                     sizes="(min-width: 1280px) 384px, 256px"
@@ -606,14 +649,14 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 </div>
 
                 <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl xl:text-6xl 2xl:text-7xl">
-                  {currentCard.nombre}
+                  {displayedCard.nombre}
                 </h1>
               </motion.div>
             )}
           </AnimatePresence>
 
           {winnersList.length > 0 && (
-            <div className="absolute inset-x-6 bottom-5 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="absolute inset-x-6 bottom-5 z-10 flex flex-wrap items-center justify-center gap-2.5">
               {winnersList.map((w) => (
                 <div
                   key={w.place}
@@ -633,92 +676,172 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           )}
         </section>
 
-        {/* RIGHT 30%: Permanent QR + Recent History */}
+        {/* RIGHT 30%: Collapsible QR Access + Expanding History */}
         <aside className="flex flex-col gap-4 lg:min-h-0">
-          <div className="shrink-0 overflow-hidden rounded-3xl border border-[#D4AF37]/45 bg-white px-5 pt-2 pb-5 text-center shadow-soft">
-            {/* Festive pine garland crowning the permanent QR card (Adorno1) */}
-            <div className="pointer-events-none mb-1 flex justify-center select-none">
-              <Image
-                src={initialAssets.brand.christmasGarland}
-                alt=""
-                width={420}
-                height={236}
-                sizes="224px"
-                draggable={false}
-                className="h-auto w-48 object-contain xl:w-56"
-              />
+          <motion.div
+            layout
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className={cn(
+              "shrink-0 overflow-hidden rounded-3xl border bg-white shadow-soft",
+              qrExpanded
+                ? "border-[#D4AF37]/45 px-5 pt-2.5 pb-5"
+                : "border-slate-200 px-4 py-3"
+            )}
+          >
+            {/* Compact pine garland ONLY when QR is expanded */}
+            <AnimatePresence initial={false}>
+              {qrExpanded && (
+                <motion.div
+                  key="qr-garland"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22 }}
+                  className="pointer-events-none flex justify-center overflow-hidden select-none"
+                >
+                  <Image
+                    src={initialAssets.brand.christmasGarland}
+                    alt=""
+                    width={420}
+                    height={236}
+                    sizes="220px"
+                    draggable={false}
+                    className="mb-1.5 h-auto w-full max-w-[220px] object-contain"
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Card Header with 1-Click Collapse/Expand Toggle */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-[#022C70]">
+                  Únete al juego
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono font-semibold tabular-nums text-slate-600">
+                  <Users className="h-3 w-3" />
+                  {playersCount}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQrExpanded((prev) => !prev)}
+                aria-expanded={qrExpanded}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900"
+              >
+                {qrExpanded ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    Ocultar QR
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    Mostrar QR
+                  </>
+                )}
+              </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#022C70]">
-                Únete al juego
-              </span>
-              <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-slate-500">
-                <Users className="h-3.5 w-3.5" />
-                {playersCount}
-              </span>
-            </div>
+            {/* QR & Join URL — Completely unmounted from DOM when collapsed for salon security */}
+            <AnimatePresence initial={false}>
+              {qrExpanded && (
+                <motion.div
+                  key="qr-body"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.24, ease: "easeInOut" }}
+                  className="overflow-hidden text-center"
+                >
+                  <div className="mx-auto mt-3 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
+                    <QRCodeSVG
+                      value={joinUrl}
+                      size={188}
+                      level="M"
+                      includeMargin={true}
+                      fgColor="#022C70"
+                      bgColor="#FFFFFF"
+                      className="h-40 w-40 xl:h-44 xl:w-44"
+                    />
+                  </div>
 
-            <div className="mx-auto mt-2.5 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
-              <QRCodeSVG
-                value={joinUrl}
-                size={188}
-                level="M"
-                includeMargin={true}
-                fgColor="#022C70"
-                bgColor="#FFFFFF"
-                className="h-40 w-40 xl:h-44 xl:w-44"
-              />
-            </div>
+                  <p className="mt-2.5 text-sm font-semibold text-slate-900">
+                    Escanea para obtener tu cartón 3×3
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
+                    {joinUrl}
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
 
-            <p className="mt-2.5 text-sm font-semibold text-slate-900">
-              Escanea para obtener tu cartón 3×3
-            </p>
-            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
-              {joinUrl}
-            </p>
-          </div>
-
-          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-soft lg:min-h-0">
+          {/* Expanding Called Cards History */}
+          <motion.div
+            layout
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-soft lg:min-h-0"
+          >
             <div className="mb-3 flex shrink-0 items-center justify-between">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Historial
               </h2>
               <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
-                {recentCalledCards.length}
+                {visibleHistoryCards.length}
               </span>
             </div>
 
-            {recentCalledCards.length === 0 ? (
+            {visibleHistoryCards.length === 0 ? (
               <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] p-4 text-center text-xs text-slate-400">
                 Sin cartas cantadas
               </div>
             ) : (
-              <div className="grid flex-1 auto-rows-max grid-cols-2 gap-2 overflow-y-auto pr-1">
-                {recentCalledCards.map(({ cardId, turn, card }) => {
+              <div
+                className={cn(
+                  "grid flex-1 auto-rows-max grid-cols-2 overflow-y-auto pr-1",
+                  qrExpanded ? "gap-2" : "gap-2.5"
+                )}
+              >
+                {visibleHistoryCards.map(({ cardId, turn, card }) => {
                   if (!card) return null;
-                  const isLatest = cardId === meta.currentCardId;
+                  const isLatest = !isShuffling && cardId === revealedCardId;
                   return (
                     <div
                       key={`${cardId}-${turn}`}
                       className={cn(
-                        "flex items-center gap-2 rounded-xl border p-2",
+                        "flex items-center gap-2.5 rounded-xl border transition-all",
+                        qrExpanded ? "p-2" : "p-2.5",
                         isLatest
-                          ? "border-[#D9232E] bg-red-50/40"
+                          ? "border-[#C8102E] bg-red-50/45"
                           : "border-slate-200/80 bg-[#F8FAFC]"
                       )}
                     >
-                      <CardVisual card={card} size="xs" className="h-9 w-9" />
+                      <CardVisual
+                        card={card}
+                        size={qrExpanded ? "xs" : "sm"}
+                        className={cn(
+                          "shrink-0 transition-all",
+                          qrExpanded ? "h-9 w-9" : "h-12 w-12 xl:h-13 xl:w-13"
+                        )}
+                      />
                       <div className="min-w-0 flex-1">
                         <span
                           className={cn(
-                            "font-mono text-[10px] font-semibold tabular-nums",
-                            isLatest ? "text-[#D9232E]" : "text-slate-400"
+                            "font-mono font-semibold tabular-nums",
+                            qrExpanded ? "text-[10px]" : "text-[11px]",
+                            isLatest ? "text-[#C8102E]" : "text-slate-400"
                           )}
                         >
                           #{turn}
                         </span>
-                        <p className="line-clamp-2 text-xs font-semibold leading-tight text-slate-800">
+                        <p
+                          className={cn(
+                            "line-clamp-2 font-semibold leading-tight text-slate-800",
+                            qrExpanded ? "text-xs" : "text-xs xl:text-sm"
+                          )}
+                        >
                           {card.nombre}
                         </p>
                       </div>
@@ -727,7 +850,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 })}
               </div>
             )}
-          </div>
+          </motion.div>
         </aside>
       </main>
 
@@ -798,22 +921,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               className="relative w-full max-w-3xl overflow-hidden rounded-[2rem] border-2 border-[#D4AF37]/75 bg-white text-center shadow-2xl"
             >
               <div className="h-2.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
-
-              <motion.div
-                aria-hidden="true"
-                animate={{ rotate: [-1.5, 1.5, -1.5] }}
-                transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-                style={{ transformOrigin: "top center" }}
-                className="pointer-events-none absolute top-0 right-6 select-none"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={initialAssets.brand.christmasOrnaments}
-                  alt=""
-                  draggable={false}
-                  className="h-24 w-auto object-contain sm:h-28"
-                />
-              </motion.div>
 
               <div className="relative z-10 px-10 py-11 sm:py-12">
                 <div className="mb-4 flex justify-center">
