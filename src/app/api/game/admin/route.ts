@@ -5,8 +5,11 @@ import {
   deleteHistoricalWinner,
   drawNextGameCard,
   getGameState,
+  hardResetEvent,
   removePlayerFromGame,
   resolvePlayerClaim,
+  setGameQrVisible,
+  setGameRoundNumber,
   setGameWinMode,
   toggleHistoricalWinnerPrize,
 } from "@/lib/dynamoRepository";
@@ -39,6 +42,9 @@ export async function POST(request: NextRequest) {
       place?: WinnerPlace;
       winnerSk?: string;
       prizeDelivered?: boolean;
+      qrVisible?: boolean;
+      roundNumber?: number;
+      clearHistoricalWinners?: boolean;
     };
 
     const action = body.action;
@@ -142,6 +148,43 @@ export async function POST(request: NextRequest) {
         const state = await removePlayerFromGame({
           gameId,
           playerId: body.playerId,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "TOGGLE_QR": {
+        if (!gameId || typeof body.qrVisible !== "boolean") {
+          return NextResponse.json(
+            { error: "gameId y qrVisible (boolean) son obligatorios." },
+            { status: 400 }
+          );
+        }
+        const state = await setGameQrVisible(gameId, body.qrVisible);
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "SET_ROUND_NUMBER": {
+        if (!gameId || typeof body.roundNumber !== "number") {
+          return NextResponse.json(
+            { error: "gameId y roundNumber son obligatorios." },
+            { status: 400 }
+          );
+        }
+        const state = await setGameRoundNumber(gameId, body.roundNumber);
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "HARD_RESET_EVENT": {
+        if (!gameId) {
+          return NextResponse.json(
+            { error: "gameId es obligatorio." },
+            { status: 400 }
+          );
+        }
+        const state = await hardResetEvent({
+          gameId,
+          winMode: body.winMode,
+          clearHistoricalWinners: Boolean(body.clearHistoricalWinners),
         });
         return NextResponse.json({ ok: true, state });
       }

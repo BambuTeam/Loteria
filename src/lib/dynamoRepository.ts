@@ -628,6 +628,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       totalDeckCount,
       currentCardId: resolvedMeta.currentCardId ?? null,
       winners: resolvedMeta.winners ?? {},
+      qrVisible: resolvedMeta.qrVisible !== false,
       createdAt: resolvedMeta.createdAt,
       updatedAt: resolvedMeta.updatedAt,
     },
@@ -705,6 +706,7 @@ export async function createOrResetGame(params: {
     nextCartonNumber:
       keepPlayers && existingMeta ? existingMeta.nextCartonNumber : 1,
     winners: {},
+    qrVisible: existingMeta?.qrVisible !== false,
     createdAt: existingMeta?.createdAt ?? now,
     updatedAt: now,
   };
@@ -797,6 +799,208 @@ export async function createOrResetGame(params: {
       partition.clear();
     }
     partition.set("METADATA", newMeta);
+  }
+
+  return getGameState(cleanId);
+}
+
+/**
+ * TOGGLE_QR:
+ * Persists `qrVisible` in `GAME#${gameId} | SK: METADATA` so `/proyector`
+ * and `/control-admin` stay strictly synchronized across reloads and polls.
+ */
+export async function setGameQrVisible(
+  gameId: string,
+  qrVisible: boolean
+): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(gameId);
+  if (!cleanId) throw new Error("El ID de partida (gameId) es obligatorio.");
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+  const value = Boolean(qrVisible);
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+        UpdateExpression: "SET qrVisible = :qr, updatedAt = :now",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":qr": value,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    const meta = getMemTable().get(pk)?.get("METADATA") as
+      | GameMetadataItem
+      | undefined;
+    if (!meta) throw new Error("La partida no existe.");
+    getMemPartition(pk).set("METADATA", {
+      ...meta,
+      qrVisible: value,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId);
+}
+
+/**
+ * SET_ROUND_NUMBER (Admin):
+ * Manually sets `roundNumber` on `GAME#${gameId} | SK: METADATA`.
+ */
+export async function setGameRoundNumber(
+  gameId: string,
+  roundNumber: number
+): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(gameId);
+  if (!cleanId) throw new Error("El ID de partida (gameId) es obligatorio.");
+
+  const parsed = Math.floor(Number(roundNumber));
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 999) {
+    throw new Error("El número de ronda debe estar entre 1 y 999.");
+  }
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+        UpdateExpression: "SET roundNumber = :round, updatedAt = :now",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":round": parsed,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    const meta = getMemTable().get(pk)?.get("METADATA") as
+      | GameMetadataItem
+      | undefined;
+    if (!meta) throw new Error("La partida no existe.");
+    getMemPartition(pk).set("METADATA", {
+      ...meta,
+      roundNumber: parsed,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId);
+}
+
+/**
+ * HARD_RESET_EVENT (Admin):
+ * Restores the event cleanly to Round 1:
+ * 1. Sets `roundNumber = 1`, `status = "WAITING"`, `calledCards = []`, full shuffled 24-card deck, `winners = {}`, `qrVisible = true`.
+ * 2. Deletes ALL `PLAYER#*`, `SIG#*`, `LINE#*` and `DEVICE#*` items in `GAME#${gameId}`.
+ * 3. Optionally clears all historical winners under `EVENT#TRITECH_LOTERIA`.
+ */
+export async function hardResetEvent(params: {
+  gameId: string;
+  winMode?: WinMode;
+  clearHistoricalWinners?: boolean;
+}): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(params.gameId);
+  if (!cleanId) {
+    throw new Error("El ID de partida (gameId) es obligatorio.");
+  }
+
+  const { elementos } = scanLocalAssets();
+  if (elementos.length < BOARD_SIZE) {
+    throw new Error(
+      `Se requieren al menos ${BOARD_SIZE} imágenes en /public/elementos.`
+    );
+  }
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+  const remainingDeck = fisherYatesShuffle(elementos.map((c) => c.id));
+
+  let existingMeta: GameMetadataItem | null = null;
+  if (doc) {
+    const existing = await doc.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+      })
+    );
+    existingMeta = (existing.Item as GameMetadataItem) ?? null;
+  } else {
+    existingMeta =
+      (getMemTable().get(pk)?.get("METADATA") as GameMetadataItem) ?? null;
+  }
+
+  const nextWinMode: WinMode =
+    params.winMode ?? existingMeta?.winMode ?? "THREE_IN_A_ROW";
+
+  const freshMeta: GameMetadataItem = {
+    PK: pk,
+    SK: "METADATA",
+    entityType: "METADATA",
+    gameId: cleanId,
+    sessionId: generateId("ses"),
+    activeRoundId: generateId("rnd"),
+    roundNumber: 1,
+    status: "WAITING",
+    winMode: nextWinMode,
+    calledCards: [],
+    remainingDeck,
+    currentCardId: null,
+    nextCartonNumber: 1,
+    winners: {},
+    qrVisible: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (doc) {
+    const keysToDelete: Array<{ PK: string; SK: string }> = [];
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk",
+          ProjectionExpression: "PK, SK",
+          ExpressionAttributeValues: { ":pk": pk },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const sk = String(item.SK ?? "");
+        if (sk !== "METADATA") {
+          keysToDelete.push({ PK: String(item.PK), SK: sk });
+        }
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+
+    await batchDeleteKeys(doc, keysToDelete);
+
+    await doc.send(
+      new PutCommand({
+        TableName: TABLE_NAME,
+        Item: freshMeta,
+      })
+    );
+  } else {
+    const partition = getMemPartition(pk);
+    partition.clear();
+    partition.set("METADATA", freshMeta);
+  }
+
+  if (params.clearHistoricalWinners) {
+    await clearAllHistoricalWinners();
   }
 
   return getGameState(cleanId);

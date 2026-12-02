@@ -86,10 +86,10 @@ export function PlayersMonitor({
           </div>
           <div>
             <h3 className="text-sm font-extrabold text-slate-900">
-              Jugadores Conectados ({players.length})
+              Jugadores Activos en esta Ronda ({players.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Cartones 3×3 únicos en DynamoDB
+              Nombre, área y cartón 3×3 en tiempo real
             </p>
           </div>
         </div>

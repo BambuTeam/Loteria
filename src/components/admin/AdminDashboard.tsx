@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
+  Check,
   ExternalLink,
+  Eye,
+  EyeOff,
   Grid3X3,
   LayoutGrid,
   Loader2,
@@ -14,16 +17,20 @@ import {
   MicOff,
   Minus,
   Monitor,
+  Pencil,
   PlayCircle,
   PlusCircle,
+  RotateCcw,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { AuditModal } from "@/components/admin/AuditModal";
 import { CatalogManager } from "@/components/admin/CatalogManager";
+import { HardResetEventModal } from "@/components/admin/HardResetEventModal";
 import { HistoryAndMasterBoard } from "@/components/admin/HistoryAndMasterBoard";
 import { LoteriaAlertBanner } from "@/components/admin/LoteriaAlertBanner";
 import { PlayersMonitor } from "@/components/admin/PlayersMonitor";
@@ -86,6 +93,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isHardResetModalOpen, setIsHardResetModalOpen] = useState(false);
+  const [isEditingRound, setIsEditingRound] = useState(false);
+  const [draftRoundNumber, setDraftRoundNumber] = useState("1");
   const [customPlayUrl, setCustomPlayUrl] = useState<string | null>(null);
   const [originUrl, setOriginUrl] = useState(
     process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") || ""
@@ -339,7 +349,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== "Space" && e.key !== " ") return;
       if (tab !== "live") return;
-      if (isQrModalOpen || isResetModalOpen || auditedPlayerId) return;
+      if (isQrModalOpen || isResetModalOpen || isHardResetModalOpen || auditedPlayerId) return;
 
       const target = e.target as HTMLElement | null;
       if (
@@ -364,6 +374,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     tab,
     isQrModalOpen,
     isResetModalOpen,
+    isHardResetModalOpen,
     auditedPlayerId,
     handleSpin,
   ]);
@@ -494,6 +505,71 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     });
     if (res.state) replaceData(res.state);
     seenPendingClaimKeysRef.current.clear();
+  };
+
+  const handleToggleProjectorQr = async () => {
+    if (!meta || actionBusy) return;
+    setActionError(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi({
+        action: "TOGGLE_QR",
+        gameId,
+        qrVisible: !meta.qrVisible,
+      });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo cambiar la visibilidad del QR."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveRoundNumber = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!meta || actionBusy) return;
+    const parsed = parseInt(draftRoundNumber, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 999) {
+      setActionError("Ingresa un número de ronda válido (1 a 999).");
+      return;
+    }
+    setActionError(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi({
+        action: "SET_ROUND_NUMBER",
+        gameId,
+        roundNumber: parsed,
+      });
+      if (res.state) replaceData(res.state);
+      setIsEditingRound(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo actualizar el número de ronda."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleHardResetEvent = async (clearHistoricalWinners: boolean) => {
+    setActionError(null);
+    const res = await callAdminApi({
+      action: "HARD_RESET_EVENT",
+      gameId,
+      winMode: meta?.winMode ?? "THREE_IN_A_ROW",
+      clearHistoricalWinners,
+    });
+    if (res.state) replaceData(res.state);
+    seenPendingClaimKeysRef.current.clear();
+    setAuditedPlayerId(null);
+    setIsEditingRound(false);
   };
 
   const handleRescanAssets = async (newDeck: LoteriaCard[]) => {
@@ -767,6 +843,37 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               <>
                 <button
                   type="button"
+                  disabled={actionBusy}
+                  onClick={handleToggleProjectorQr}
+                  title={
+                    meta.qrVisible
+                      ? "Ocultar QR en el Proyector (bloquea nuevos escaneos)"
+                      : "Mostrar QR en el Proyector"
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-50",
+                    meta.qrVisible
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                  )}
+                >
+                  {meta.qrVisible ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" />
+                      <span className="hidden md:inline">Ocultar QR en Proyector</span>
+                      <span className="md:hidden">Ocultar QR</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5" />
+                      <span className="hidden md:inline">Mostrar QR en Proyector</span>
+                      <span className="md:hidden">Mostrar QR</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleOpenProjector}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
                 >
@@ -920,26 +1027,84 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 </div>
               </div>
 
-              <form onSubmit={handleSwitchGameId} className="flex items-center gap-2">
-                <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-700">
-                  Ronda {meta.roundNumber}
-                </span>
-                <input
-                  id="admin-game-id"
-                  type="text"
-                  value={draftGameId}
-                  onChange={(e) => setDraftGameId(e.target.value)}
-                  className="w-32 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-                />
-                {draftGameId.trim() !== gameId && (
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[#022C70] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+              <div className="flex flex-wrap items-center gap-2">
+                {isEditingRound ? (
+                  <form
+                    onSubmit={handleSaveRoundNumber}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#1D4ED8]/40 bg-blue-50/40 px-2 py-1"
                   >
-                    Ir
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Ronda
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={draftRoundNumber}
+                      onChange={(e) => setDraftRoundNumber(e.target.value)}
+                      autoFocus
+                      className="w-14 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-center font-mono text-xs font-bold tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={actionBusy}
+                      title="Guardar número de ronda"
+                      className="flex h-6 w-6 items-center justify-center rounded-md bg-[#022C70] text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingRound(false)}
+                      title="Cancelar"
+                      className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:text-slate-900"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftRoundNumber(String(meta.roundNumber));
+                      setIsEditingRound(true);
+                    }}
+                    title="Editar número de ronda manualmente"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-700 transition hover:border-[#1D4ED8] hover:text-[#022C70]"
+                  >
+                    Ronda {meta.roundNumber}
+                    <Pencil className="h-3 w-3 text-slate-400" />
                   </button>
                 )}
-              </form>
+
+                <form onSubmit={handleSwitchGameId} className="flex items-center gap-1.5">
+                  <input
+                    id="admin-game-id"
+                    type="text"
+                    value={draftGameId}
+                    onChange={(e) => setDraftGameId(e.target.value)}
+                    className="w-28 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#1D4ED8] focus:bg-white focus:outline-none sm:w-32"
+                  />
+                  {draftGameId.trim() !== gameId && (
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#022C70] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                    >
+                      Ir
+                    </button>
+                  )}
+                </form>
+
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setIsHardResetModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-1.5 text-xs font-semibold text-[#C8102E] transition hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restablecer Evento (Ronda 1)
+                </button>
+              </div>
             </section>
 
             {tab === "live" && (
@@ -1041,6 +1206,14 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               playerCount={playersList.length}
               drawnCount={meta.calledCards.length}
               deckSize={deck.length}
+            />
+
+            <HardResetEventModal
+              isOpen={isHardResetModalOpen}
+              onClose={() => setIsHardResetModalOpen(false)}
+              onConfirmHardReset={handleHardResetEvent}
+              playerCount={playersList.length}
+              historicalWinnersCount={historicalWinners.length}
             />
 
             <AuditModal

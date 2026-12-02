@@ -30,9 +30,10 @@ import {
 } from "@/lib/sound";
 import { speakCardAnnouncement, stopSpeech } from "@/lib/speech";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
-import type { AssetsCatalogPayload, WinnerEntry } from "@/types/game";
+import type { AssetsCatalogPayload, GameStateResponse, WinnerEntry } from "@/types/game";
 
 const DEFAULT_PROJECTOR_GAME_ID = "tritech-2026";
+const QR_STORAGE_PREFIX = "tritech_projector_qr_visible_v1_";
 
 // Natural deceleration schedule (~1.4s total): 75ms -> 110ms -> 190ms
 const ROULETTE_TICK_DELAYS_MS = [
@@ -65,7 +66,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [qrExpanded, setQrExpanded] = useState(true);
+  const [localQrFallback, setLocalQrFallback] = useState(true);
+  const [optimisticQr, setOptimisticQr] = useState<boolean | null>(null);
+  const [qrSaving, setQrSaving] = useState(false);
   const [activeCelebration, setActiveCelebration] = useState<WinnerEntry | null>(
     null
   );
@@ -90,7 +93,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     voiceEnabledRef.current = voiceEnabled;
   }, [voiceEnabled]);
 
-  const { data: gameState, loading } = useGamePolling({
+  const { data: gameState, loading, replaceData } = useGamePolling({
     gameId: activeGameId,
     intervalMs: 1500,
     enabled: Boolean(activeGameId),
@@ -99,8 +102,17 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   useEffect(() => {
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
+      try {
+        const stored = window.localStorage.getItem(
+          `${QR_STORAGE_PREFIX}${activeGameId}`
+        );
+        if (stored === "false") setLocalQrFallback(false);
+        else if (stored === "true") setLocalQrFallback(true);
+      } catch {
+        // Ignore storage errors
+      }
     }
-  }, []);
+  }, [activeGameId]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -149,9 +161,83 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   );
 
   const meta = gameState?.exists ? gameState.metadata : null;
-  const playersCount = gameState?.players.length ?? 0;
+  const players = useMemo(() => gameState?.players ?? [], [gameState]);
+  const playersCount = players.length;
 
-  // Detect new cards drawn via polling -> trigger 1.4s roulette shuffle + auto-collapse QR on Card #1
+  // Ordered most-recently-joined first so newcomers immediately see their name on screen
+  const activePlayersNewestFirst = useMemo(
+    () => [...players].sort((a, b) => (b.joinedAt ?? 0) - (a.joinedAt ?? 0)),
+    [players]
+  );
+
+  // Sync localStorage backup strictly from authoritative DynamoDB `meta.qrVisible`
+  useEffect(() => {
+    if (!meta) return;
+    const serverVal = meta.qrVisible !== false;
+    setLocalQrFallback(serverVal);
+    if (optimisticQr !== null && serverVal === optimisticQr) {
+      setOptimisticQr(null);
+    }
+    try {
+      window.localStorage.setItem(
+        `${QR_STORAGE_PREFIX}${activeGameId}`,
+        String(serverVal)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [meta, activeGameId, optimisticQr]);
+
+  // Authoritative QR visibility: strictly locked to DynamoDB (never auto-reopens on polls!)
+  const isQrVisible =
+    optimisticQr !== null
+      ? optimisticQr
+      : meta
+        ? meta.qrVisible !== false
+        : localQrFallback;
+
+  const handleToggleQr = async () => {
+    if (qrSaving) return;
+    const nextValue = !isQrVisible;
+    setOptimisticQr(nextValue);
+    setLocalQrFallback(nextValue);
+    try {
+      window.localStorage.setItem(
+        `${QR_STORAGE_PREFIX}${activeGameId}`,
+        String(nextValue)
+      );
+    } catch {
+      // Ignore
+    }
+
+    setQrSaving(true);
+    try {
+      const res = await fetch("/api/game/qr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: activeGameId,
+          qrVisible: nextValue,
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          ok?: boolean;
+          state?: GameStateResponse;
+        };
+        if (json.state) {
+          replaceData(json.state);
+        }
+      }
+    } catch {
+      // Optimistic + localStorage already keep UI locked until retry
+    } finally {
+      setQrSaving(false);
+    }
+  };
+
+  // Detect new cards drawn via polling -> trigger 1.4s roulette shuffle
+  // NOTE: Never alters `qrVisible`; QR lock is 100% persistent in DynamoDB.
   useEffect(() => {
     if (!meta) return;
 
@@ -159,14 +245,12 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     const roundId = meta.activeRoundId;
     const latestCardId = meta.currentCardId;
 
-    // Initial hydration: render current state cleanly without spurious roulette
     if (!hasSeededInitialStateRef.current) {
       hasSeededInitialStateRef.current = true;
       prevCalledLengthRef.current = currentLen;
       prevRoundIdRef.current = roundId;
       setRevealedCardId(latestCardId);
       setRevealedTurn(currentLen);
-      setQrExpanded(currentLen === 0);
       for (const w of Object.values(meta.winners)) {
         seenWinnerKeysRef.current.add(
           `${meta.activeRoundId}_${w.place}_${w.confirmedAt}`
@@ -175,7 +259,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       return;
     }
 
-    // Round reset or cleared deck -> reset stage and re-open QR for attendees
     if (roundId !== prevRoundIdRef.current || currentLen === 0) {
       shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
       shuffleTimersRef.current = [];
@@ -186,32 +269,21 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       setRevealedCardId(currentLen > 0 ? latestCardId : null);
       setRevealedTurn(currentLen);
       setActiveCelebration(null);
-      setQrExpanded(currentLen === 0);
       return;
     }
 
-    // A brand-new card entered calledCards -> auto-collapse QR on Card #1 and spin visual roulette
     if (currentLen > prevCalledLengthRef.current && latestCardId) {
-      const wasFirstCard = prevCalledLengthRef.current === 0;
       prevCalledLengthRef.current = currentLen;
       prevRoundIdRef.current = roundId;
-
-      if (wasFirstCard) {
-        setQrExpanded(false);
-      }
-
       setActiveCelebration(null);
 
-      // Clear any previous in-flight shuffle timers
       shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
       shuffleTimersRef.current = [];
 
-      // Build random decoy pool excluding target card so final reveal pops clearly
       const allIds = initialAssets.elementos.map((c) => c.id);
       const decoyPool = allIds.filter((id) => id !== latestCardId);
       const pool = decoyPool.length > 0 ? decoyPool : allIds;
 
-      // Pick first frame synchronously to avoid a 1-frame flash before timer 0
       const firstCandidate = pool[Math.floor(Math.random() * pool.length)];
       let lastPicked = firstCandidate;
       setShuffleCardId(firstCandidate);
@@ -294,7 +366,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     return cardMap.get(revealedCardId) ?? null;
   }, [revealedCardId, cardMap]);
 
-  // While shuffling, avoid spoiling the upcoming card in the history list
   const visibleHistoryCards = useMemo(() => {
     if (!meta) return [];
     const limit = isShuffling
@@ -364,13 +435,13 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             />
           </div>
 
-          <div className="mt-6 flex justify-center">
+          <div className="mt-8 flex justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.christmasTitle}
               alt="Convivio Navideño"
               draggable={false}
-              className="h-16 w-auto object-contain sm:h-20"
+              className="h-24 w-auto object-contain sm:h-32"
             />
           </div>
 
@@ -386,7 +457,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           </p>
         </div>
 
-        {/* Minimalist bottom corners ONLY */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed bottom-3 left-4 z-0 select-none opacity-95"
@@ -438,7 +508,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
       <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
-      {/* Clean Minimalist 16:9 Header — Zero floating clutter */}
+      {/* Clean Minimalist 16:9 Header — Strictly Tritech + 50+ years, Mode, Counter */}
       <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-3 sm:px-7">
         <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-x-5 gap-y-3">
           <div className="flex items-center gap-3.5 sm:gap-4">
@@ -455,14 +525,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               width={44}
               height={44}
               className="h-9 w-9 object-contain xl:h-11 xl:w-11"
-            />
-            <div className="hidden h-8 w-px bg-[#D4AF37]/45 sm:block" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={initialAssets.brand.christmasTitle}
-              alt="Convivio Navideño"
-              draggable={false}
-              className="h-11 w-auto object-contain sm:h-12 xl:h-14"
             />
           </div>
 
@@ -502,7 +564,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
       {/* Main 16:9 Split Grid — 70% Left / 30% Right */}
       <main className="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-5 p-5 lg:min-h-0 lg:grid-cols-[7fr_3fr]">
-        {/* LEFT 70%: Clean Active Card & Roulette Stage */}
+        {/* LEFT 70%: Active Card, Roulette & Centerpiece "Convivio Navideño" Waiting State */}
         <section className="relative flex min-h-[460px] flex-col items-center justify-center overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-6 shadow-soft lg:min-h-0 xl:p-10">
           {/* Discreet bottom-left corporate Christmas drum tree */}
           <div
@@ -583,31 +645,30 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             ) : isWaiting || !displayedCard ? (
               <motion.div
                 key="waiting-stage"
-                initial={{ opacity: 0, scale: 0.97 }}
+                initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.97 }}
-                transition={{ duration: 0.25 }}
-                className="relative z-10 flex max-w-xl flex-col items-center text-center"
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ duration: 0.28 }}
+                className="relative z-10 flex max-w-2xl flex-col items-center text-center"
               >
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/90 bg-[#F8FAFC] p-3 shadow-soft">
-                  <Image
-                    src={initialAssets.brand.isotipo}
-                    alt="Grupo Tritech"
-                    width={64}
-                    height={64}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
+                {/* Hero "Convivio Navideño" Art — ONLY in waiting state before Card #1 */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={initialAssets.brand.christmasTitle}
+                  alt="Convivio Navideño"
+                  draggable={false}
+                  className="h-28 w-auto max-w-[92%] object-contain sm:h-36 xl:h-44"
+                />
 
                 <p className="mt-6 text-sm font-semibold uppercase tracking-widest text-[#1D4ED8]">
                   Ronda {meta.roundNumber} · {formatWinModeLabel(meta.winMode)}
                 </p>
 
-                <h1 className="mt-2.5 text-4xl font-bold tracking-tight text-slate-900 xl:text-5xl">
-                  Listos para comenzar
+                <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl xl:text-5xl">
+                  Escanea el QR para unirte
                 </h1>
-                <p className="mt-3 text-lg text-slate-500 xl:text-xl">
-                  Escanea el QR para unirte y recibir tu cartón 3×3 único.
+                <p className="mt-2.5 text-base text-slate-500 sm:text-lg xl:text-xl">
+                  Recibe tu cartón 3×3 único en tu celular y prepárate para jugar.
                 </p>
 
                 <div className="mt-7 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
@@ -676,21 +737,21 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           )}
         </section>
 
-        {/* RIGHT 30%: Collapsible QR Access + Expanding History */}
+        {/* RIGHT 30%: Persistent-Lock QR / Active Players + History */}
         <aside className="flex flex-col gap-4 lg:min-h-0">
           <motion.div
             layout
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className={cn(
               "shrink-0 overflow-hidden rounded-3xl border bg-white shadow-soft",
-              qrExpanded
+              isQrVisible
                 ? "border-[#D4AF37]/45 px-5 pt-2.5 pb-5"
-                : "border-slate-200 px-4 py-3"
+                : "border-slate-200 px-4 py-3.5"
             )}
           >
-            {/* Compact pine garland ONLY when QR is expanded */}
+            {/* Compact pine garland ONLY when QR is visible */}
             <AnimatePresence initial={false}>
-              {qrExpanded && (
+              {isQrVisible && (
                 <motion.div
                   key="qr-garland"
                   initial={{ opacity: 0, height: 0 }}
@@ -712,11 +773,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               )}
             </AnimatePresence>
 
-            {/* Card Header with 1-Click Collapse/Expand Toggle */}
+            {/* Card Header with Persistent DynamoDB Toggle */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-[#022C70]">
-                  Únete al juego
+                  {isQrVisible ? "Únete al juego" : "Jugadores activos"}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono font-semibold tabular-nums text-slate-600">
                   <Users className="h-3 w-3" />
@@ -726,11 +787,12 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
               <button
                 type="button"
-                onClick={() => setQrExpanded((prev) => !prev)}
-                aria-expanded={qrExpanded}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900"
+                disabled={qrSaving}
+                onClick={handleToggleQr}
+                aria-expanded={isQrVisible}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:opacity-50"
               >
-                {qrExpanded ? (
+                {isQrVisible ? (
                   <>
                     <EyeOff className="h-3.5 w-3.5" />
                     Ocultar QR
@@ -744,15 +806,15 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               </button>
             </div>
 
-            {/* QR & Join URL — Completely unmounted from DOM when collapsed for salon security */}
-            <AnimatePresence initial={false}>
-              {qrExpanded && (
+            {/* Body: Either QR + URL (when visible) OR Live Active Players in Round (when QR is hidden) */}
+            <AnimatePresence mode="wait" initial={false}>
+              {isQrVisible ? (
                 <motion.div
-                  key="qr-body"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.24, ease: "easeInOut" }}
+                  key="qr-visible-body"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2 }}
                   className="overflow-hidden text-center"
                 >
                   <div className="mx-auto mt-3 inline-flex rounded-2xl border border-slate-200 bg-white p-2">
@@ -774,81 +836,155 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     {joinUrl}
                   </p>
                 </motion.div>
+              ) : (
+                <motion.div
+                  key="active-players-body"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="mt-3"
+                >
+                  {activePlayersNewestFirst.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-[#F8FAFC] px-3 py-4 text-center text-xs text-slate-400">
+                      Sin jugadores registrados en esta ronda
+                    </div>
+                  ) : (
+                    <div className="flex max-h-[24vh] flex-wrap gap-1.5 overflow-y-auto pr-1">
+                      {activePlayersNewestFirst.map((p) => (
+                        <div
+                          key={p.playerId}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-xs"
+                        >
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                          <span className="truncate font-semibold text-slate-800">
+                            {p.playerName}
+                          </span>
+                          {p.department && p.department !== "General" && (
+                            <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                              {p.department}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
               )}
             </AnimatePresence>
           </motion.div>
 
-          {/* Expanding Called Cards History */}
+          {/* Bottom Card: Before Card #1 (when QR is visible), show live Active Players joining; once game starts, show Called Cards History */}
           <motion.div
             layout
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-soft lg:min-h-0"
           >
-            <div className="mb-3 flex shrink-0 items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Historial
-              </h2>
-              <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
-                {visibleHistoryCards.length}
-              </span>
-            </div>
+            {isQrVisible && visibleHistoryCards.length === 0 ? (
+              <>
+                <div className="mb-3 flex shrink-0 items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Jugadores en esta ronda
+                  </h2>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                    {activePlayersNewestFirst.length}
+                  </span>
+                </div>
 
-            {visibleHistoryCards.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] p-4 text-center text-xs text-slate-400">
-                Sin cartas cantadas
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  "grid flex-1 auto-rows-max grid-cols-2 overflow-y-auto pr-1",
-                  qrExpanded ? "gap-2" : "gap-2.5"
-                )}
-              >
-                {visibleHistoryCards.map(({ cardId, turn, card }) => {
-                  if (!card) return null;
-                  const isLatest = !isShuffling && cardId === revealedCardId;
-                  return (
-                    <div
-                      key={`${cardId}-${turn}`}
-                      className={cn(
-                        "flex items-center gap-2.5 rounded-xl border transition-all",
-                        qrExpanded ? "p-2" : "p-2.5",
-                        isLatest
-                          ? "border-[#C8102E] bg-red-50/45"
-                          : "border-slate-200/80 bg-[#F8FAFC]"
-                      )}
-                    >
-                      <CardVisual
-                        card={card}
-                        size={qrExpanded ? "xs" : "sm"}
-                        className={cn(
-                          "shrink-0 transition-all",
-                          qrExpanded ? "h-9 w-9" : "h-12 w-12 xl:h-13 xl:w-13"
-                        )}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <span
-                          className={cn(
-                            "font-mono font-semibold tabular-nums",
-                            qrExpanded ? "text-[10px]" : "text-[11px]",
-                            isLatest ? "text-[#C8102E]" : "text-slate-400"
-                          )}
-                        >
-                          #{turn}
+                {activePlayersNewestFirst.length === 0 ? (
+                  <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] p-4 text-center text-xs text-slate-400">
+                    Esperando a los participantes...
+                  </div>
+                ) : (
+                  <div className="flex flex-1 flex-wrap content-start gap-2 overflow-y-auto pr-1">
+                    {activePlayersNewestFirst.map((p) => (
+                      <div
+                        key={p.playerId}
+                        className="inline-flex max-w-full items-center gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs"
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                        <span className="truncate font-semibold text-slate-900">
+                          {p.playerName}
                         </span>
-                        <p
+                        {p.department && p.department !== "General" && (
+                          <span className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                            {p.department}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="mb-3 flex shrink-0 items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Historial
+                  </h2>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                    {visibleHistoryCards.length}
+                  </span>
+                </div>
+
+                {visibleHistoryCards.length === 0 ? (
+                  <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] p-4 text-center text-xs text-slate-400">
+                    Sin cartas cantadas
+                  </div>
+                ) : (
+                  <div
+                    className={cn(
+                      "grid flex-1 auto-rows-max grid-cols-2 overflow-y-auto pr-1",
+                      isQrVisible ? "gap-2" : "gap-2.5"
+                    )}
+                  >
+                    {visibleHistoryCards.map(({ cardId, turn, card }) => {
+                      if (!card) return null;
+                      const isLatest = !isShuffling && cardId === revealedCardId;
+                      return (
+                        <div
+                          key={`${cardId}-${turn}`}
                           className={cn(
-                            "line-clamp-2 font-semibold leading-tight text-slate-800",
-                            qrExpanded ? "text-xs" : "text-xs xl:text-sm"
+                            "flex items-center gap-2.5 rounded-xl border transition-all",
+                            isQrVisible ? "p-2" : "p-2.5",
+                            isLatest
+                              ? "border-[#C8102E] bg-red-50/45"
+                              : "border-slate-200/80 bg-[#F8FAFC]"
                           )}
                         >
-                          {card.nombre}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                          <CardVisual
+                            card={card}
+                            size={isQrVisible ? "xs" : "sm"}
+                            className={cn(
+                              "shrink-0 transition-all",
+                              isQrVisible ? "h-9 w-9" : "h-12 w-12 xl:h-13 xl:w-13"
+                            )}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span
+                              className={cn(
+                                "font-mono font-semibold tabular-nums",
+                                isQrVisible ? "text-[10px]" : "text-[11px]",
+                                isLatest ? "text-[#C8102E]" : "text-slate-400"
+                              )}
+                            >
+                              #{turn}
+                            </span>
+                            <p
+                              className={cn(
+                                "line-clamp-2 font-semibold leading-tight text-slate-800",
+                                isQrVisible ? "text-xs" : "text-xs xl:text-sm"
+                              )}
+                            >
+                              {card.nombre}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </motion.div>
         </aside>
@@ -980,7 +1116,6 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 </div>
               </div>
 
-              {/* Subtle bottom pine corners on celebration card */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -bottom-2 -left-2 z-0 select-none opacity-85"

@@ -131,6 +131,7 @@ export interface GameMetadataItem {
   currentCardId: string | null;
   nextCartonNumber: number;
   winners: Record<string, WinnerEntry>;
+  qrVisible?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -198,6 +199,7 @@ export interface GameStateResponse {
     totalDeckCount: number;
     currentCardId: string | null;
     winners: Record<string, WinnerEntry>;
+    qrVisible: boolean;
     createdAt: number;
     updatedAt: number;
   } | null;
