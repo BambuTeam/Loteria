@@ -108,6 +108,7 @@ export interface PlayerItem {
   claimedAt: number | null;
   resolvedAt: number | null;
   winnerPlace: WinnerPlace | null;
+  roundNumber?: number;
   joinedAt: number;
   updatedAt: number;
 }
@@ -180,6 +181,42 @@ export interface DeviceLockItem {
   createdAt: number;
 }
 
+/**
+ * Permanent cross-round board uniqueness record stored under `EVENT#TRITECH_LOTERIA`:
+ * PK: `EVENT#TRITECH_LOTERIA` | SK: `GLOBAL_SIG#${sorted9CardIdsJoined}`
+ * Only cleared on `HARD_RESET_EVENT`.
+ */
+export interface GlobalSignatureItem {
+  PK: "EVENT#TRITECH_LOTERIA";
+  SK: string;
+  entityType: "GLOBAL_SIGNATURE";
+  gameId: string;
+  roundNumber: number;
+  signature: string;
+  playerId: string;
+  createdAt: number;
+}
+
+export const ALLOWED_REACTION_EMOJIS = ["🎉", "🔥", "👏", "🎄", "😱"] as const;
+export type ReactionEmoji = (typeof ALLOWED_REACTION_EMOJIS)[number];
+
+/**
+ * Ephemeral live reaction stored in DynamoDB with 30s TTL:
+ * PK: `GAME#${gameId}` | SK: `REACTION#${timestamp}#${playerId}`
+ */
+export interface ReactionItem {
+  PK: string;
+  SK: string;
+  entityType: "REACTION";
+  id: string;
+  gameId: string;
+  playerId: string;
+  playerName: string;
+  emoji: ReactionEmoji;
+  createdAt: number;
+  ttl: number;
+}
+
 export type StorageBackendMode = "dynamodb" | "memory-dev";
 
 /** Shape returned by `GET /api/game/state?gameId=...` */
@@ -206,6 +243,7 @@ export interface GameStateResponse {
   players: PlayerItem[];
   claims: PlayerItem[];
   historicalWinners: HistoricalWinnerItem[];
+  reactions: ReactionItem[];
   serverTime: number;
 }
 
@@ -242,6 +280,7 @@ export interface StoredPlayerSession {
   gameId: string;
   sessionId: string;
   activeRoundId: string;
+  roundNumber?: number;
   playerId: string;
   playerName: string;
   department: string;

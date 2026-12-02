@@ -125,6 +125,29 @@ export function useGamePolling(params: {
     });
   }, []);
 
+  /**
+   * Immediately updates local `calledCards` (and `currentCardId`) when
+   * `POST /api/game/mark` confirms a freshly drawn card from DynamoDB
+   * ahead of the next scheduled poll tick.
+   */
+  const syncCalledCardsLocal = useCallback(
+    (calledCards: string[], currentCardId: string | null) => {
+      setData((prev) => {
+        if (!prev?.exists || !prev.metadata) return prev;
+        return {
+          ...prev,
+          metadata: {
+            ...prev.metadata,
+            calledCards,
+            currentCardId: currentCardId ?? prev.metadata.currentCardId,
+          },
+          serverTime: Date.now(),
+        };
+      });
+    },
+    []
+  );
+
   return {
     data,
     loading,
@@ -133,5 +156,6 @@ export function useGamePolling(params: {
     refresh: () => fetchState(true),
     replaceData,
     upsertPlayerLocal,
+    syncCalledCardsLocal,
   };
 }

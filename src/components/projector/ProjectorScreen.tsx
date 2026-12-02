@@ -30,7 +30,21 @@ import {
 } from "@/lib/sound";
 import { speakCardAnnouncement, stopSpeech } from "@/lib/speech";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
-import type { AssetsCatalogPayload, GameStateResponse, WinnerEntry } from "@/types/game";
+import type {
+  AssetsCatalogPayload,
+  GameStateResponse,
+  ReactionItem,
+  WinnerEntry,
+} from "@/types/game";
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  playerName: string;
+  side: "left" | "right";
+  edgeOffsetPx: number;
+  driftPx: number;
+}
 
 const DEFAULT_PROJECTOR_GAME_ID = "tritech-2026";
 const QR_STORAGE_PREFIX = "tritech_projector_qr_visible_v1_";
@@ -79,10 +93,17 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const [shuffleStep, setShuffleStep] = useState(0);
   const [revealedCardId, setRevealedCardId] = useState<string | null>(null);
   const [revealedTurn, setRevealedTurn] = useState(0);
+  const [floatingReactions, setFloatingReactions] = useState<
+    FloatingReaction[]
+  >([]);
 
   const hideControlsTimerRef = useRef<number | null>(null);
   const celebrationTimerRef = useRef<number | null>(null);
   const shuffleTimersRef = useRef<number[]>([]);
+  const reactionCleanupTimersRef = useRef<number[]>([]);
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  const seededReactionsRef = useRef(false);
+  const reactionSideToggleRef = useRef(0);
   const prevCalledLengthRef = useRef<number>(0);
   const prevRoundIdRef = useRef<string | null>(null);
   const seenWinnerKeysRef = useRef<Set<string>>(new Set());
@@ -148,6 +169,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   useEffect(() => {
     return () => {
       shuffleTimersRef.current.forEach((id) => window.clearTimeout(id));
+      reactionCleanupTimersRef.current.forEach((id) => window.clearTimeout(id));
       if (celebrationTimerRef.current) {
         window.clearTimeout(celebrationTimerRef.current);
       }
@@ -162,7 +184,52 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
   const meta = gameState?.exists ? gameState.metadata : null;
   const players = useMemo(() => gameState?.players ?? [], [gameState]);
+  const incomingReactions = useMemo<ReactionItem[]>(
+    () => gameState?.reactions ?? [],
+    [gameState]
+  );
   const playersCount = players.length;
+
+  // Launch floating emoji bubbles when fresh reactions arrive in polling
+  useEffect(() => {
+    if (!gameState?.exists) return;
+
+    if (!seededReactionsRef.current) {
+      seededReactionsRef.current = true;
+      for (const r of incomingReactions) {
+        seenReactionIdsRef.current.add(r.id);
+      }
+      return;
+    }
+
+    const fresh: FloatingReaction[] = [];
+    for (const r of incomingReactions) {
+      if (seenReactionIdsRef.current.has(r.id)) continue;
+      seenReactionIdsRef.current.add(r.id);
+      const side: "left" | "right" =
+        reactionSideToggleRef.current % 2 === 0 ? "right" : "left";
+      reactionSideToggleRef.current += 1;
+      fresh.push({
+        id: r.id,
+        emoji: r.emoji,
+        playerName: r.playerName,
+        side,
+        edgeOffsetPx: 18 + Math.floor(Math.random() * 44),
+        driftPx: (Math.random() > 0.5 ? 1 : -1) * (10 + Math.floor(Math.random() * 14)),
+      });
+    }
+
+    if (fresh.length === 0) return;
+
+    setFloatingReactions((prev) => [...prev, ...fresh].slice(-20));
+
+    fresh.forEach((bubble) => {
+      const timerId = window.setTimeout(() => {
+        setFloatingReactions((prev) => prev.filter((item) => item.id !== bubble.id));
+      }, 3400);
+      reactionCleanupTimersRef.current.push(timerId);
+    });
+  }, [gameState?.exists, incomingReactions]);
 
   // Ordered most-recently-joined first so newcomers immediately see their name on screen
   const activePlayersNewestFirst = useMemo(
@@ -596,6 +663,44 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               draggable={false}
               className="h-28 w-28 scale-x-[-1] object-contain xl:h-32 xl:w-32"
             />
+          </div>
+
+          {/* Floating Live Emoji Reactions — Left & Right lateral lanes, never blocking center card */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+          >
+            <AnimatePresence>
+              {floatingReactions.map((r) => (
+                <motion.div
+                  key={r.id}
+                  initial={{ opacity: 0, y: 0, x: 0, scale: 0.72 }}
+                  animate={{
+                    opacity: [0, 1, 1, 0],
+                    y: -320,
+                    x: [0, r.driftPx, -r.driftPx * 0.6, r.driftPx * 0.35],
+                    scale: [0.75, 1.04, 1, 0.95],
+                  }}
+                  exit={{ opacity: 0 }}
+                  transition={{
+                    duration: 3.2,
+                    times: [0, 0.14, 0.78, 1],
+                    ease: "easeOut",
+                  }}
+                  style={
+                    r.side === "left"
+                      ? { bottom: 24, left: r.edgeOffsetPx }
+                      : { bottom: 24, right: r.edgeOffsetPx }
+                  }
+                  className="absolute inline-flex max-w-[230px] items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3.5 py-1.5 shadow-card backdrop-blur-sm"
+                >
+                  <span className="text-xl leading-none">{r.emoji}</span>
+                  <span className="truncate font-sans text-xs font-semibold text-slate-800">
+                    {r.playerName}
+                  </span>
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
 
           <AnimatePresence mode="wait">

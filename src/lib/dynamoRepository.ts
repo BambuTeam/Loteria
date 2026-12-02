@@ -22,19 +22,23 @@ import {
 } from "@/lib/dynamodb";
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
 import { generateId, sanitizeName } from "@/lib/utils";
-import type {
-  DeviceLockItem,
-  GameMetadataItem,
-  GameStateResponse,
-  HistoricalWinnerItem,
-  LineSignatureItem,
-  LoteriaCard,
-  PlayerItem,
-  SignatureItem,
-  StorageBackendMode,
-  WinMode,
-  WinnerEntry,
-  WinnerPlace,
+import {
+  ALLOWED_REACTION_EMOJIS,
+  type DeviceLockItem,
+  type GameMetadataItem,
+  type GameStateResponse,
+  type GlobalSignatureItem,
+  type HistoricalWinnerItem,
+  type LineSignatureItem,
+  type LoteriaCard,
+  type PlayerItem,
+  type ReactionEmoji,
+  type ReactionItem,
+  type SignatureItem,
+  type StorageBackendMode,
+  type WinMode,
+  type WinnerEntry,
+  type WinnerPlace,
 } from "@/types/game";
 
 const MAX_TX_RETRIES = 15;
@@ -91,11 +95,21 @@ type AnyTableItem =
   | SignatureItem
   | LineSignatureItem
   | DeviceLockItem
+  | GlobalSignatureItem
+  | ReactionItem
   | HistoricalWinnerItem;
 
 const globalForMem = globalThis as unknown as {
   __tritechSingleTableMem?: Map<string, Map<string, AnyTableItem>>;
+  __tritechReactionCooldowns?: Map<string, number>;
 };
+
+function getReactionCooldownMap(): Map<string, number> {
+  if (!globalForMem.__tritechReactionCooldowns) {
+    globalForMem.__tritechReactionCooldowns = new Map();
+  }
+  return globalForMem.__tritechReactionCooldowns;
+}
 
 function getMemTable(): Map<string, Map<string, AnyTableItem>> {
   if (!globalForMem.__tritechSingleTableMem) {
@@ -537,12 +551,15 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       players: [],
       claims: [],
       historicalWinners: [],
+      reactions: [],
       serverTime: Date.now(),
     };
   }
 
   let metadata: GameMetadataItem | null = null;
   const players: PlayerItem[] = [];
+  const rawReactions: ReactionItem[] = [];
+  const now = Date.now();
 
   const [_, historicalWinners] = await Promise.all([
     (async () => {
@@ -564,6 +581,8 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
               metadata = rawItem as GameMetadataItem;
             } else if (sk.startsWith("PLAYER#")) {
               players.push(rawItem as PlayerItem);
+            } else if (sk.startsWith("REACTION#")) {
+              rawReactions.push(rawItem as ReactionItem);
             }
           }
 
@@ -577,6 +596,8 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
               metadata = item as GameMetadataItem;
             } else if (sk.startsWith("PLAYER#")) {
               players.push(item as PlayerItem);
+            } else if (sk.startsWith("REACTION#")) {
+              rawReactions.push(item as ReactionItem);
             }
           }
         }
@@ -596,6 +617,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       players: [],
       claims: [],
       historicalWinners,
+      reactions: [],
       serverTime: Date.now(),
     };
   }
@@ -607,6 +629,12 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
   const claims = players
     .filter((p) => p.hasClaimedLoteria && p.claimStatus === "pending")
     .sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0));
+
+  // Only return the latest 15 reactions from the last 8 seconds
+  const reactions = rawReactions
+    .filter((r) => now - (r.createdAt ?? 0) <= 8000)
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .slice(-15);
 
   const totalDeckCount =
     resolvedMeta.calledCards.length + resolvedMeta.remainingDeck.length ||
@@ -635,20 +663,84 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
     players,
     claims,
     historicalWinners,
+    reactions,
     serverTime: Date.now(),
   };
 }
 
+async function batchPutItems(
+  doc: DynamoDBDocumentClient,
+  items: AnyTableItem[]
+): Promise<void> {
+  if (items.length === 0) return;
+  for (let i = 0; i < items.length; i += 25) {
+    const chunk = items.slice(i, i + 25);
+    await doc.send(
+      new BatchWriteCommand({
+        RequestItems: {
+          [TABLE_NAME]: chunk.map((item) => ({
+            PutRequest: { Item: item },
+          })),
+        },
+      })
+    );
+  }
+}
+
+async function loadGlobalSignatures(
+  doc: DynamoDBDocumentClient | null
+): Promise<Set<string>> {
+  const globalSigs = new Set<string>();
+  if (doc) {
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ProjectionExpression: "SK",
+          ExpressionAttributeValues: {
+            ":pk": EVENT_WINNERS_PK,
+            ":prefix": "GLOBAL_SIG#",
+          },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const sk = String(item.SK ?? "");
+        if (sk.startsWith("GLOBAL_SIG#")) {
+          globalSigs.add(sk.slice("GLOBAL_SIG#".length));
+        }
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+  } else {
+    const eventPartition = getMemTable().get(EVENT_WINNERS_PK);
+    if (eventPartition) {
+      for (const sk of eventPartition.keys()) {
+        if (sk.startsWith("GLOBAL_SIG#")) {
+          globalSigs.add(sk.slice("GLOBAL_SIG#".length));
+        }
+      }
+    }
+  }
+  return globalSigs;
+}
+
 /**
- * CREATE_OR_RESET_GAME:
- * Starts or resets a round under `PK: GAME#${gameId}`, incrementing `roundNumber`
- * and clearing calledCards, remainingDeck, usedSignatures & players.
- * NEVER touches `PK: EVENT#TRITECH_LOTERIA` historical winner records.
+ * CREATE_OR_RESET_GAME / START_NEW_ROUND / RESET_ROUND:
+ * Starts or resets a round under `PK: GAME#${gameId}`, incrementing `roundNumber`.
+ * - When `keepPlayers: true` AND `regenerateCartons: true` (default for new round):
+ *   keeps all active players connected, generates a brand-new unique 3x3 carton for each
+ *   respecting `GLOBAL_SIG#*` (never repeats any carton across any round of the event),
+ *   and resets their marks and claims automatically.
+ * - NEVER touches `PK: EVENT#TRITECH_LOTERIA` historical winner records.
  */
 export async function createOrResetGame(params: {
   gameId: string;
   winMode?: WinMode;
   keepPlayers?: boolean;
+  regenerateCartons?: boolean;
 }): Promise<GameStateResponse> {
   const cleanId = sanitizeGameId(params.gameId);
   if (!cleanId) {
@@ -685,6 +777,7 @@ export async function createOrResetGame(params: {
     params.winMode ?? existingMeta?.winMode ?? "THREE_IN_A_ROW";
 
   const keepPlayers = Boolean(params.keepPlayers && existingMeta);
+  const regenerateCartons = Boolean(keepPlayers && params.regenerateCartons);
   const nextRoundNumber = existingMeta
     ? Number(existingMeta.roundNumber ?? 1) + 1
     : 1;
@@ -727,7 +820,100 @@ export async function createOrResetGame(params: {
       lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
     } while (lastKey);
 
-    if (keepPlayers) {
+    if (keepPlayers && regenerateCartons) {
+      const playerItems = (
+        existingItems.filter((i) => i.SK.startsWith("PLAYER#")) as PlayerItem[]
+      ).sort((a, b) => a.cartonNumber - b.cartonNumber);
+
+      // Remove old round SIG#, LINE#, REACTION# while preserving PLAYER# and DEVICE#
+      const oldRoundLocks = existingItems
+        .filter(
+          (i) =>
+            i.SK.startsWith("SIG#") ||
+            i.SK.startsWith("LINE#") ||
+            i.SK.startsWith("REACTION#")
+        )
+        .map((i) => ({ PK: i.PK, SK: i.SK }));
+      await batchDeleteKeys(doc, oldRoundLocks);
+
+      const usedBoardSignatures = await loadGlobalSignatures(doc);
+      // Also guard against repeating any player's immediately previous board
+      for (const p of playerItems) {
+        if (p.signature) usedBoardSignatures.add(p.signature);
+      }
+      const usedLineSignatures = new Set<string>();
+
+      const itemsToPut: AnyTableItem[] = [];
+
+      for (const p of playerItems) {
+        const candidate = generateDisjointUniqueCarton({
+          deck: elementos,
+          usedBoardSignatures,
+          usedLineSignatures,
+        });
+
+        usedBoardSignatures.add(candidate.signature);
+        if (candidate.strictDisjointLines) {
+          for (const lineSig of candidate.lineSignatures) {
+            usedLineSignatures.add(lineSig);
+          }
+        }
+
+        const sigItem: SignatureItem = {
+          PK: pk,
+          SK: `SIG#${candidate.signature}`,
+          entityType: "SIGNATURE",
+          gameId: cleanId,
+          signature: candidate.signature,
+          playerId: p.playerId,
+          createdAt: now,
+        };
+
+        const globalSigItem: GlobalSignatureItem = {
+          PK: EVENT_WINNERS_PK,
+          SK: `GLOBAL_SIG#${candidate.signature}`,
+          entityType: "GLOBAL_SIGNATURE",
+          gameId: cleanId,
+          roundNumber: nextRoundNumber,
+          signature: candidate.signature,
+          playerId: p.playerId,
+          createdAt: now,
+        };
+
+        const lineItems: LineSignatureItem[] = candidate.strictDisjointLines
+          ? candidate.lineSignatures.map((lineSig) => ({
+              PK: pk,
+              SK: `LINE#${lineSig}`,
+              entityType: "LINE_SIGNATURE",
+              gameId: cleanId,
+              lineSignature: lineSig,
+              playerId: p.playerId,
+              createdAt: now,
+            }))
+          : [];
+
+        const updatedPlayer: PlayerItem = {
+          ...p,
+          grid: candidate.grid,
+          board: candidate.board,
+          signature: candidate.signature,
+          roundNumber: nextRoundNumber,
+          markedIds: [],
+          hasClaimedLoteria: false,
+          claimStatus: "none",
+          claimValid: null,
+          claimReason: "",
+          claimedAt: null,
+          resolvedAt: null,
+          winnerPlace: null,
+          updatedAt: now,
+        };
+
+        itemsToPut.push(sigItem, globalSigItem, ...lineItems, updatedPlayer);
+      }
+
+      await batchPutItems(doc, itemsToPut);
+    } else if (keepPlayers) {
       const playerItems = existingItems.filter((i) =>
         i.SK.startsWith("PLAYER#")
       ) as PlayerItem[];
@@ -738,13 +924,14 @@ export async function createOrResetGame(params: {
               TableName: TABLE_NAME,
               Key: { PK: pk, SK: p.SK },
               UpdateExpression:
-                "SET markedIds = :empty, hasClaimedLoteria = :f, claimStatus = :none, claimValid = :nullVal, claimReason = :emptyStr, claimedAt = :nullVal, resolvedAt = :nullVal, winnerPlace = :nullVal, updatedAt = :now",
+                "SET markedIds = :empty, hasClaimedLoteria = :f, claimStatus = :none, claimValid = :nullVal, claimReason = :emptyStr, claimedAt = :nullVal, resolvedAt = :nullVal, winnerPlace = :nullVal, roundNumber = :round, updatedAt = :now",
               ExpressionAttributeValues: {
                 ":empty": [],
                 ":f": false,
                 ":none": "none",
                 ":nullVal": null,
                 ":emptyStr": "",
+                ":round": nextRoundNumber,
                 ":now": now,
               },
             })
@@ -752,21 +939,10 @@ export async function createOrResetGame(params: {
         )
       );
     } else {
-      const toDelete = existingItems.filter((i) => i.SK !== "METADATA");
-      for (let i = 0; i < toDelete.length; i += 25) {
-        const chunk = toDelete.slice(i, i + 25);
-        await doc.send(
-          new BatchWriteCommand({
-            RequestItems: {
-              [TABLE_NAME]: chunk.map((item) => ({
-                DeleteRequest: {
-                  Key: { PK: item.PK, SK: item.SK },
-                },
-              })),
-            },
-          })
-        );
-      }
+      const toDelete = existingItems
+        .filter((i) => i.SK !== "METADATA")
+        .map((item) => ({ PK: item.PK, SK: item.SK }));
+      await batchDeleteKeys(doc, toDelete);
     }
 
     await doc.send(
@@ -777,12 +953,101 @@ export async function createOrResetGame(params: {
     );
   } else {
     const partition = getMemPartition(pk);
-    if (keepPlayers) {
+    const eventPartition = getMemPartition(EVENT_WINNERS_PK);
+
+    if (keepPlayers && regenerateCartons) {
+      const playerItems: PlayerItem[] = [];
+      for (const [sk, item] of Array.from(partition.entries())) {
+        if (sk.startsWith("PLAYER#")) {
+          playerItems.push(item as PlayerItem);
+        } else if (
+          sk.startsWith("SIG#") ||
+          sk.startsWith("LINE#") ||
+          sk.startsWith("REACTION#")
+        ) {
+          partition.delete(sk);
+        }
+      }
+      playerItems.sort((a, b) => a.cartonNumber - b.cartonNumber);
+
+      const usedBoardSignatures = await loadGlobalSignatures(null);
+      for (const p of playerItems) {
+        if (p.signature) usedBoardSignatures.add(p.signature);
+      }
+      const usedLineSignatures = new Set<string>();
+
+      for (const p of playerItems) {
+        const candidate = generateDisjointUniqueCarton({
+          deck: elementos,
+          usedBoardSignatures,
+          usedLineSignatures,
+        });
+        usedBoardSignatures.add(candidate.signature);
+        if (candidate.strictDisjointLines) {
+          for (const lineSig of candidate.lineSignatures) {
+            usedLineSignatures.add(lineSig);
+          }
+        }
+
+        partition.set(`SIG#${candidate.signature}`, {
+          PK: pk,
+          SK: `SIG#${candidate.signature}`,
+          entityType: "SIGNATURE",
+          gameId: cleanId,
+          signature: candidate.signature,
+          playerId: p.playerId,
+          createdAt: now,
+        });
+
+        eventPartition.set(`GLOBAL_SIG#${candidate.signature}`, {
+          PK: EVENT_WINNERS_PK,
+          SK: `GLOBAL_SIG#${candidate.signature}`,
+          entityType: "GLOBAL_SIGNATURE",
+          gameId: cleanId,
+          roundNumber: nextRoundNumber,
+          signature: candidate.signature,
+          playerId: p.playerId,
+          createdAt: now,
+        });
+
+        if (candidate.strictDisjointLines) {
+          for (const lineSig of candidate.lineSignatures) {
+            partition.set(`LINE#${lineSig}`, {
+              PK: pk,
+              SK: `LINE#${lineSig}`,
+              entityType: "LINE_SIGNATURE",
+              gameId: cleanId,
+              lineSignature: lineSig,
+              playerId: p.playerId,
+              createdAt: now,
+            });
+          }
+        }
+
+        partition.set(p.SK, {
+          ...p,
+          grid: candidate.grid,
+          board: candidate.board,
+          signature: candidate.signature,
+          roundNumber: nextRoundNumber,
+          markedIds: [],
+          hasClaimedLoteria: false,
+          claimStatus: "none",
+          claimValid: null,
+          claimReason: "",
+          claimedAt: null,
+          resolvedAt: null,
+          winnerPlace: null,
+          updatedAt: now,
+        });
+      }
+    } else if (keepPlayers) {
       for (const [sk, item] of partition.entries()) {
         if (sk.startsWith("PLAYER#")) {
           const p = item as PlayerItem;
           partition.set(sk, {
             ...p,
+            roundNumber: nextRoundNumber,
             markedIds: [],
             hasClaimedLoteria: false,
             claimStatus: "none",
@@ -993,10 +1258,42 @@ export async function hardResetEvent(params: {
         Item: freshMeta,
       })
     );
+
+    // Clear permanent cross-round GLOBAL_SIG#* only on HARD_RESET_EVENT
+    const globalSigKeys: Array<{ PK: string; SK: string }> = [];
+    let globalLastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ProjectionExpression: "PK, SK",
+          ExpressionAttributeValues: {
+            ":pk": EVENT_WINNERS_PK,
+            ":prefix": "GLOBAL_SIG#",
+          },
+          ExclusiveStartKey: globalLastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        globalSigKeys.push({ PK: String(item.PK), SK: String(item.SK) });
+      }
+      globalLastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (globalLastKey);
+    await batchDeleteKeys(doc, globalSigKeys);
   } else {
     const partition = getMemPartition(pk);
     partition.clear();
     partition.set("METADATA", freshMeta);
+
+    const eventPartition = getMemTable().get(EVENT_WINNERS_PK);
+    if (eventPartition) {
+      for (const sk of Array.from(eventPartition.keys())) {
+        if (sk.startsWith("GLOBAL_SIG#")) {
+          eventPartition.delete(sk);
+        }
+      }
+    }
   }
 
   if (params.clearHistoricalWinners) {
@@ -1121,39 +1418,49 @@ async function loadUsedSignaturesAndLines(
   const usedBoardSignatures = new Set<string>();
   const usedLineSignatures = new Set<string>();
 
-  if (doc) {
-    let lastKey: Record<string, unknown> | undefined;
-    do {
-      const res = await doc.send(
-        new QueryCommand({
-          TableName: TABLE_NAME,
-          KeyConditionExpression: "PK = :pk",
-          ProjectionExpression: "SK",
-          ExpressionAttributeValues: { ":pk": pk },
-          ExclusiveStartKey: lastKey,
-        })
-      );
-      for (const item of res.Items ?? []) {
-        const sk = String(item.SK ?? "");
-        if (sk.startsWith("SIG#")) {
-          usedBoardSignatures.add(sk.slice(4));
-        } else if (sk.startsWith("LINE#")) {
-          usedLineSignatures.add(sk.slice(5));
+  const [_, globalSigs] = await Promise.all([
+    (async () => {
+      if (doc) {
+        let lastKey: Record<string, unknown> | undefined;
+        do {
+          const res = await doc.send(
+            new QueryCommand({
+              TableName: TABLE_NAME,
+              KeyConditionExpression: "PK = :pk",
+              ProjectionExpression: "SK",
+              ExpressionAttributeValues: { ":pk": pk },
+              ExclusiveStartKey: lastKey,
+            })
+          );
+          for (const item of res.Items ?? []) {
+            const sk = String(item.SK ?? "");
+            if (sk.startsWith("SIG#")) {
+              usedBoardSignatures.add(sk.slice(4));
+            } else if (sk.startsWith("LINE#")) {
+              usedLineSignatures.add(sk.slice(5));
+            }
+          }
+          lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+        } while (lastKey);
+      } else {
+        const partition = getMemTable().get(pk);
+        if (partition) {
+          for (const sk of partition.keys()) {
+            if (sk.startsWith("SIG#")) {
+              usedBoardSignatures.add(sk.slice(4));
+            } else if (sk.startsWith("LINE#")) {
+              usedLineSignatures.add(sk.slice(5));
+            }
+          }
         }
       }
-      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
-    } while (lastKey);
-  } else {
-    const partition = getMemTable().get(pk);
-    if (partition) {
-      for (const sk of partition.keys()) {
-        if (sk.startsWith("SIG#")) {
-          usedBoardSignatures.add(sk.slice(4));
-        } else if (sk.startsWith("LINE#")) {
-          usedLineSignatures.add(sk.slice(5));
-        }
-      }
-    }
+    })(),
+    loadGlobalSignatures(doc),
+  ]);
+
+  void _;
+  for (const sig of globalSigs) {
+    usedBoardSignatures.add(sig);
   }
 
   return { usedBoardSignatures, usedLineSignatures };
@@ -1278,6 +1585,18 @@ export async function joinGameWithUniqueCarton(params: {
       createdAt: now,
     };
 
+    const globalSigSk = `GLOBAL_SIG#${candidate.signature}`;
+    const globalSigItem: GlobalSignatureItem = {
+      PK: EVENT_WINNERS_PK,
+      SK: globalSigSk,
+      entityType: "GLOBAL_SIGNATURE",
+      gameId: cleanId,
+      roundNumber: Number(meta.roundNumber ?? 1),
+      signature: candidate.signature,
+      playerId,
+      createdAt: now,
+    };
+
     const lineItems: LineSignatureItem[] = candidate.strictDisjointLines
       ? candidate.lineSignatures.map((lineSig) => ({
           PK: pk,
@@ -1308,6 +1627,14 @@ export async function joinGameWithUniqueCarton(params: {
           Put: {
             TableName: TABLE_NAME,
             Item: sigItem,
+            ConditionExpression:
+              "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+          },
+        },
+        {
+          Put: {
+            TableName: TABLE_NAME,
+            Item: globalSigItem,
             ConditionExpression:
               "attribute_not_exists(PK) AND attribute_not_exists(SK)",
           },
@@ -1365,7 +1692,8 @@ export async function joinGameWithUniqueCarton(params: {
       }
     } else {
       const partition = getMemPartition(pk);
-      if (partition.has(sigSk)) continue;
+      const eventPartition = getMemPartition(EVENT_WINNERS_PK);
+      if (partition.has(sigSk) || eventPartition.has(globalSigSk)) continue;
       if (lineItems.some((l) => partition.has(l.SK))) continue;
       if (deviceItem && partition.has(deviceItem.SK)) {
         const concurrentSelf = await findExistingDevicePlayer();
@@ -1379,6 +1707,7 @@ export async function joinGameWithUniqueCarton(params: {
         continue;
       }
       partition.set(sigSk, sigItem);
+      eventPartition.set(globalSigSk, globalSigItem);
       for (const l of lineItems) partition.set(l.SK, l);
       if (deviceItem) partition.set(deviceItem.SK, deviceItem);
       reservedGrid = candidate.grid;
@@ -1441,6 +1770,7 @@ export async function joinGameWithUniqueCarton(params: {
     claimedAt: null,
     resolvedAt: null,
     winnerPlace: null,
+    roundNumber: Number(meta.roundNumber ?? 1),
     joinedAt: now,
     updatedAt: now,
   };
@@ -1481,7 +1811,11 @@ export async function updatePlayerMarks(params: {
   playerId: string;
   cardId?: string;
   markedIds: string[];
-}): Promise<{ markedIds: string[] }> {
+}): Promise<{
+  markedIds: string[];
+  calledCards: string[];
+  currentCardId: string | null;
+}> {
   const cleanId = sanitizeGameId(params.gameId);
   const pk = gamePk(cleanId);
   const sk = `PLAYER#${params.playerId}`;
@@ -1546,7 +1880,120 @@ export async function updatePlayerMarks(params: {
     });
   }
 
-  return { markedIds: uniqueMarks };
+  return {
+    markedIds: uniqueMarks,
+    calledCards: meta.calledCards ?? [],
+    currentCardId: meta.currentCardId ?? null,
+  };
+}
+
+export class ReactionRateLimitError extends Error {
+  constructor(message = "Espera unos segundos antes de enviar otra reacción.") {
+    super(message);
+    this.name = "ReactionRateLimitError";
+  }
+}
+
+const REACTION_COOLDOWN_MS = 2500;
+
+/**
+ * POST /api/game/reaction:
+ * Whitelist-validated live emoji reaction with strict 2.5s rate limit per player
+ * and 30s TTL in DynamoDB (`PK: GAME#${gameId}`, `SK: REACTION#${ts}#${playerId}`).
+ */
+export async function submitPlayerReaction(params: {
+  gameId: string;
+  playerId: string;
+  playerName: string;
+  emoji: string;
+}): Promise<ReactionItem> {
+  const cleanId = sanitizeGameId(params.gameId);
+  const cleanPlayerId = params.playerId.trim();
+  const cleanPlayerName = sanitizeName(params.playerName) || "Participante";
+  const emoji = params.emoji.trim();
+
+  if (!cleanId || !cleanPlayerId) {
+    throw new Error("gameId y playerId son obligatorios.");
+  }
+
+  if (
+    !(ALLOWED_REACTION_EMOJIS as readonly string[]).includes(emoji)
+  ) {
+    throw new Error("Emoji de reacción no permitido.");
+  }
+
+  const now = Date.now();
+  const cooldownKey = `${cleanId}:${cleanPlayerId}`;
+  const cooldownMap = getReactionCooldownMap();
+  const lastLocalTs = cooldownMap.get(cooldownKey) ?? 0;
+
+  if (now - lastLocalTs < REACTION_COOLDOWN_MS) {
+    throw new ReactionRateLimitError();
+  }
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+
+  // Server-side DynamoDB rate-limit verification across Lambda instances
+  if (doc) {
+    const recentRes = await doc.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND SK BETWEEN :minSk AND :maxSk",
+        ProjectionExpression: "SK, playerId, createdAt",
+        ExpressionAttributeValues: {
+          ":pk": pk,
+          ":minSk": `REACTION#${now - REACTION_COOLDOWN_MS}`,
+          ":maxSk": "REACTION#99999999999999",
+        },
+      })
+    );
+    const hasRecent = (recentRes.Items ?? []).some(
+      (item) =>
+        String(item.SK ?? "").startsWith("REACTION#") &&
+        String(item.playerId ?? "") === cleanPlayerId &&
+        now - Number(item.createdAt ?? 0) < REACTION_COOLDOWN_MS
+    );
+    if (hasRecent) {
+      cooldownMap.set(cooldownKey, now);
+      throw new ReactionRateLimitError();
+    }
+  }
+
+  cooldownMap.set(cooldownKey, now);
+
+  const reaction: ReactionItem = {
+    PK: pk,
+    SK: `REACTION#${now}#${cleanPlayerId}`,
+    entityType: "REACTION",
+    id: `${now}_${cleanPlayerId}_${Math.random().toString(36).slice(2, 6)}`,
+    gameId: cleanId,
+    playerId: cleanPlayerId,
+    playerName: cleanPlayerName,
+    emoji: emoji as ReactionEmoji,
+    createdAt: now,
+    ttl: Math.floor(now / 1000) + 30,
+  };
+
+  if (doc) {
+    await doc.send(
+      new PutCommand({
+        TableName: TABLE_NAME,
+        Item: reaction,
+      })
+    );
+  } else {
+    const partition = getMemPartition(pk);
+    partition.set(reaction.SK, reaction);
+    // Clean expired reactions in dev memory fallback
+    for (const [sk, item] of Array.from(partition.entries())) {
+      if (sk.startsWith("REACTION#") && now - (item as ReactionItem).createdAt > 30000) {
+        partition.delete(sk);
+      }
+    }
+  }
+
+  return reaction;
 }
 
 export async function submitAndValidateClaim(params: {

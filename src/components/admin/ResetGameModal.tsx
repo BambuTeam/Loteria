@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, RotateCcw, Users, X } from "lucide-react";
+import { AlertTriangle, RotateCcw, Shuffle, Users, X } from "lucide-react";
+
+export type ResetRoundMode = "shuffle" | "round" | "full";
 
 interface ResetGameModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmReset: (mode: "round" | "full") => Promise<void>;
+  onConfirmReset: (mode: ResetRoundMode) => Promise<void>;
   playerCount: number;
   drawnCount: number;
   deckSize: number;
@@ -22,13 +24,13 @@ export function ResetGameModal({
   deckSize,
 }: ResetGameModalProps) {
   const [step, setStep] = useState<1 | 2>(1);
-  const [mode, setMode] = useState<"round" | "full">("full");
+  const [mode, setMode] = useState<ResetRoundMode>("shuffle");
   const [isResetting, setIsResetting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setStep(1);
-      setMode("full");
+      setMode("shuffle");
       setIsResetting(false);
     }
   }, [isOpen]);
@@ -93,6 +95,50 @@ export function ResetGameModal({
 
                 <button
                   type="button"
+                  onClick={() => setMode("shuffle")}
+                  className={`w-full rounded-2xl border p-4 text-left transition ${
+                    mode === "shuffle"
+                      ? "border-[#1D4ED8] bg-blue-50/60 ring-1 ring-[#1D4ED8]"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Shuffle className="h-4 w-4 text-[#1D4ED8]" />
+                    <span className="font-display text-sm font-bold text-slate-900">
+                      Nueva Ronda · Barajear Cartones Nuevos (Recomendado)
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Mantiene conectados a los <strong>{playerCount} jugadores</strong>,
+                    reparte automáticamente un <strong>cartón 3×3 único y nuevo</strong> a
+                    cada uno (sin repetir en ninguna ronda) y activa animación de barajeo en
+                    sus celulares.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMode("round")}
+                  className={`w-full rounded-2xl border p-4 text-left transition ${
+                    mode === "round"
+                      ? "border-[#022C70] bg-slate-50 ring-1 ring-[#022C70]"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <RotateCcw className="h-4 w-4 text-[#022C70]" />
+                    <span className="font-display text-sm font-bold text-slate-900">
+                      Reinicio Rápido (Conservar Mismos Cartones)
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Baraja de nuevo las {deckSize} figuras y borra todas las marcas en
+                    celulares manteniendo el mismo cartón actual de cada jugador.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setMode("full")}
                   className={`w-full rounded-2xl border p-4 text-left transition ${
                     mode === "full"
@@ -102,35 +148,13 @@ export function ResetGameModal({
                 >
                   <div className="flex items-center gap-2.5">
                     <Users className="h-4 w-4 text-[#D9232E]" />
-                    <span className="text-sm font-bold text-slate-900">
-                      Nueva Ronda Limpia (Libera Firmas Usadas)
+                    <span className="font-display text-sm font-bold text-slate-900">
+                      Desconectar a Todos y Empezar desde Cero
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
-                    Limpia las {deckSize} cartas cantadas, <strong>libera todas las firmas en `usedSignatures`</strong>{" "}
-                    y reinicia jugadores para repartir cartones 3×3 completamente nuevos desde #01.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setMode("round")}
-                  className={`w-full rounded-2xl border p-4 text-left transition ${
-                    mode === "round"
-                      ? "border-[#1D4ED8] bg-blue-50/50 ring-1 ring-[#1D4ED8]"
-                      : "border-slate-200 hover:border-slate-300"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <RotateCcw className="h-4 w-4 text-[#1D4ED8]" />
-                    <span className="text-sm font-bold text-slate-900">
-                      Reinicio Rápido (Conservar Cartones Actuales)
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Baraja de nuevo las {deckSize} figuras y borra todas las marcas en
-                    celulares, pero mantiene conectados a los jugadores con su mismo
-                    cartón 3×3.
+                    Limpia las {deckSize} cartas y desconecta a todos los jugadores para
+                    que vuelvan a escanear el QR e ingresar sus datos.
                   </p>
                 </button>
 
@@ -156,9 +180,11 @@ export function ResetGameModal({
                 <div className="rounded-2xl border border-red-200 bg-red-50/70 p-4 text-sm text-red-900">
                   <p className="font-bold">¿Estás 100% seguro?</p>
                   <p className="mt-1 text-xs leading-relaxed text-red-800">
-                    {mode === "full"
-                      ? "Se limpiarán las cartas cantadas, ganadores, jugadores actuales y se liberarán todas las firmas usadas (`usedSignatures`) para iniciar una ronda limpia."
-                      : "Se borrarán las cartas cantadas, ganadores y las fichas marcadas por todos los jugadores manteniendo sus cartones asignados."}
+                    {mode === "shuffle"
+                      ? "Se avanzará a la siguiente ronda conservando a todos los jugadores conectados y generando automáticamente un cartón 3×3 único y nuevo para cada uno (con unicidad global)."
+                      : mode === "full"
+                        ? "Se limpiarán las cartas cantadas, ganadores y se desconectarán todos los jugadores actuales para que vuelvan a registrarse."
+                        : "Se borrarán las cartas cantadas, ganadores y las fichas marcadas por todos los jugadores manteniendo sus cartones asignados."}
                   </p>
                 </div>
 

@@ -10,6 +10,7 @@ import {
 import type {
   GameStateResponse,
   PlayerItem,
+  ReactionEmoji,
   StoredPlayerSession,
   WinnerEntry,
 } from "@/types/game";
@@ -19,6 +20,7 @@ export function usePlayerSession(params: {
   gameId: string | null;
   connectionStatus: PollingStatus;
   onPlayerJoined: (player: PlayerItem) => void;
+  onSyncCalledCards: (calledCards: string[], currentCardId: string | null) => void;
   onRefreshState: () => Promise<void>;
   onSessionClosedByAdmin?: (profile: {
     playerName: string;
@@ -30,6 +32,7 @@ export function usePlayerSession(params: {
     gameId,
     connectionStatus,
     onPlayerJoined,
+    onSyncCalledCards,
     onRefreshState,
     onSessionClosedByAdmin,
   } = params;
@@ -45,9 +48,15 @@ export function usePlayerSession(params: {
   const [dismissedRejectionAt, setDismissedRejectionAt] = useState<number | null>(
     null
   );
+  const [isShufflingNewRound, setIsShufflingNewRound] = useState(false);
+  const [shufflingRoundNumber, setShufflingRoundNumber] = useState<number | null>(
+    null
+  );
 
   const pendingMarksRef = useRef<string[] | null>(null);
   const isRegisteringRef = useRef(false);
+  const verifyingCardsRef = useRef<Set<string>>(new Set());
+  const shuffleEndTimerRef = useRef<number | null>(null);
   // Grace window right after joining so an in-flight stale poll NEVER wipes the new carton
   const justJoinedUntilRef = useRef<number>(0);
   const joinedAtServerTimeRef = useRef<number>(0);
@@ -55,6 +64,14 @@ export function usePlayerSession(params: {
   useEffect(() => {
     onSessionClosedRef.current = onSessionClosedByAdmin;
   }, [onSessionClosedByAdmin]);
+
+  useEffect(() => {
+    return () => {
+      if (shuffleEndTimerRef.current) {
+        window.clearTimeout(shuffleEndTimerRef.current);
+      }
+    };
+  }, []);
 
   // Hydrate persisted mobile session strictly on client
   useEffect(() => {
@@ -130,23 +147,57 @@ export function usePlayerSession(params: {
       return;
     }
 
-    // 2. Quick round reset: keep exact same 3x3 carton, clear marks
-    if (
-      session.activeRoundId &&
-      meta.activeRoundId &&
-      session.activeRoundId !== meta.activeRoundId
-    ) {
-      const cleared: StoredPlayerSession = {
+    // 2. New round transition: keep player connected, update regenerated 3x3 carton & trigger 1.35s shuffle animation
+    const roundChanged =
+      (session.activeRoundId &&
+        meta.activeRoundId &&
+        session.activeRoundId !== meta.activeRoundId) ||
+      (typeof session.roundNumber === "number" &&
+        meta.roundNumber !== session.roundNumber);
+
+    const cartonRegenerated =
+      Boolean(serverPlayer) &&
+      serverPlayer!.signature !== session.signature &&
+      serverPlayer!.grid.length === 9;
+
+    if (roundChanged || cartonRegenerated) {
+      const nextGrid =
+        serverPlayer && serverPlayer.grid.length === 9
+          ? serverPlayer.grid
+          : session.grid;
+      const nextBoard =
+        serverPlayer && serverPlayer.board.length === 9
+          ? serverPlayer.board
+          : session.board;
+      const nextSignature = serverPlayer?.signature || session.signature;
+
+      const updatedForRound: StoredPlayerSession = {
         ...session,
         activeRoundId: meta.activeRoundId,
+        roundNumber: meta.roundNumber,
+        grid: nextGrid,
+        board: nextBoard,
+        signature: nextSignature,
         markedIds: [],
         updatedAt: Date.now(),
       };
-      setSession(cleared);
-      savePlayerSessionLocal(cleared);
+      setSession(updatedForRound);
+      savePlayerSessionLocal(updatedForRound);
       setDismissedRejectionAt(null);
       setHasPendingSync(false);
       pendingMarksRef.current = null;
+
+      if (cartonRegenerated || roundChanged) {
+        setShufflingRoundNumber(meta.roundNumber);
+        setIsShufflingNewRound(true);
+        if (shuffleEndTimerRef.current) {
+          window.clearTimeout(shuffleEndTimerRef.current);
+        }
+        shuffleEndTimerRef.current = window.setTimeout(() => {
+          setIsShufflingNewRound(false);
+          setShufflingRoundNumber(null);
+        }, 1350);
+      }
       return;
     }
 
@@ -251,6 +302,8 @@ export function usePlayerSession(params: {
           sessionId: json.sessionId || gameState?.metadata?.sessionId || "",
           activeRoundId:
             json.activeRoundId || gameState?.metadata?.activeRoundId || "",
+          roundNumber:
+            json.player.roundNumber ?? gameState?.metadata?.roundNumber ?? 1,
           playerId: json.player.playerId,
           playerName: json.player.playerName,
           department: json.player.department,
@@ -290,69 +343,149 @@ export function usePlayerSession(params: {
   );
 
   const toggleMark = useCallback(
-    (cardId: string): "marked" | "unmarked" | "blocked" => {
-      if (!effectiveGameId || !session) return "blocked";
+    async (cardId: string): Promise<"marked" | "unmarked" | "blocked"> => {
+      if (!effectiveGameId || !session || isShufflingNewRound) return "blocked";
       if (!session.board.includes(cardId)) return "blocked";
 
       const isAlreadyMarked = session.markedIds.includes(cardId);
       const calledCards = gameState?.metadata?.calledCards ?? [];
 
-      // Strict client-side lock: never mark a card that has not been called yet
-      if (!isAlreadyMarked && !calledCards.includes(cardId)) {
-        return "blocked";
-      }
-
       const nextMarked = isAlreadyMarked
         ? session.markedIds.filter((id) => id !== cardId)
         : [...session.markedIds, cardId];
 
-      const optimistic: StoredPlayerSession = {
-        ...session,
-        markedIds: nextMarked,
-        updatedAt: Date.now(),
-      };
-      setSession(optimistic);
-      savePlayerSessionLocal(optimistic);
-      setHasPendingSync(true);
-
-      fetch("/api/game/mark", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          gameId: effectiveGameId,
-          playerId: session.playerId,
-          cardId,
+      // Fast path: unmarking OR cardId is already confirmed in local calledCards -> instant Optimistic UI
+      if (isAlreadyMarked || calledCards.includes(cardId)) {
+        const optimistic: StoredPlayerSession = {
+          ...session,
           markedIds: nextMarked,
-        }),
-      })
-        .then(async (res) => {
-          if (res.ok) {
-            setHasPendingSync(false);
-            pendingMarksRef.current = null;
-          } else if (res.status === 400) {
-            // Server confirmed card wasn't called -> revert optimistic mark
-            setSession((curr) => {
-              if (!curr) return curr;
-              const reverted = {
-                ...curr,
-                markedIds: curr.markedIds.filter((id) => id !== cardId),
-                updatedAt: Date.now(),
-              };
-              savePlayerSessionLocal(reverted);
-              return reverted;
-            });
-            setHasPendingSync(false);
-          } else {
-            pendingMarksRef.current = nextMarked;
-          }
+          updatedAt: Date.now(),
+        };
+        setSession(optimistic);
+        savePlayerSessionLocal(optimistic);
+        setHasPendingSync(true);
+
+        fetch("/api/game/mark", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: effectiveGameId,
+            playerId: session.playerId,
+            cardId,
+            markedIds: nextMarked,
+          }),
         })
-        .catch(() => {
-          pendingMarksRef.current = nextMarked;
+          .then(async (res) => {
+            if (res.ok) {
+              const json = (await res.json().catch(() => ({}))) as {
+                calledCards?: string[];
+                currentCardId?: string | null;
+              };
+              if (Array.isArray(json.calledCards)) {
+                onSyncCalledCards(json.calledCards, json.currentCardId ?? null);
+              }
+              setHasPendingSync(false);
+              pendingMarksRef.current = null;
+            } else if (res.status === 400) {
+              setSession((curr) => {
+                if (!curr) return curr;
+                const reverted = {
+                  ...curr,
+                  markedIds: curr.markedIds.filter((id) => id !== cardId),
+                  updatedAt: Date.now(),
+                };
+                savePlayerSessionLocal(reverted);
+                return reverted;
+              });
+              setHasPendingSync(false);
+            } else {
+              pendingMarksRef.current = nextMarked;
+            }
+          })
+          .catch(() => {
+            pendingMarksRef.current = nextMarked;
+          });
+
+        return isAlreadyMarked ? "unmarked" : "marked";
+      }
+
+      // Live verification path: cardId is not yet in local calledCards (possible polling latency).
+      // Do NOT reject immediately -> verify directly against DynamoDB via POST /api/game/mark.
+      if (verifyingCardsRef.current.has(cardId)) {
+        return "marked";
+      }
+      verifyingCardsRef.current.add(cardId);
+
+      try {
+        const res = await fetch("/api/game/mark", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: effectiveGameId,
+            playerId: session.playerId,
+            cardId,
+            markedIds: nextMarked,
+          }),
         });
 
-      return isAlreadyMarked ? "unmarked" : "marked";
+        if (res.ok) {
+          const json = (await res.json().catch(() => ({}))) as {
+            markedIds?: string[];
+            calledCards?: string[];
+            currentCardId?: string | null;
+          };
+          if (Array.isArray(json.calledCards)) {
+            onSyncCalledCards(json.calledCards, json.currentCardId ?? null);
+          }
+          setSession((curr) => {
+            if (!curr) return curr;
+            const mergedMarks = Array.from(
+              new Set([...curr.markedIds, cardId])
+            );
+            const confirmed: StoredPlayerSession = {
+              ...curr,
+              markedIds: mergedMarks,
+              updatedAt: Date.now(),
+            };
+            savePlayerSessionLocal(confirmed);
+            return confirmed;
+          });
+          setHasPendingSync(false);
+          pendingMarksRef.current = null;
+          return "marked";
+        }
+
+        // Only reject with shake when DynamoDB authoritatively confirms 400 (not called yet)
+        return "blocked";
+      } catch {
+        return "blocked";
+      } finally {
+        verifyingCardsRef.current.delete(cardId);
+      }
     },
-    [effectiveGameId, session, gameState]
+    [effectiveGameId, session, gameState, isShufflingNewRound, onSyncCalledCards]
+  );
+
+  const sendReaction = useCallback(
+    async (emoji: ReactionEmoji): Promise<boolean> => {
+      if (!effectiveGameId || !session) return false;
+      try {
+        const res = await fetch("/api/game/reaction", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: effectiveGameId,
+            playerId: session.playerId,
+            playerName: session.playerName,
+            emoji,
+          }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    [effectiveGameId, session]
   );
 
   const callLoteria = useCallback(async () => {
@@ -422,6 +555,8 @@ export function usePlayerSession(params: {
     sessionLoaded,
     isRegistering,
     isSubmittingClaim,
+    isShufflingNewRound,
+    shufflingRoundNumber,
     hasPendingSync,
     error,
     sessionClosedNotice,
@@ -431,6 +566,7 @@ export function usePlayerSession(params: {
     register,
     toggleMark,
     callLoteria,
+    sendReaction,
     dismissRejection,
   };
 }

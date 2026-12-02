@@ -29,7 +29,12 @@ export async function POST(request: NextRequest) {
       markedIds: body.markedIds,
     });
 
-    return NextResponse.json({ ok: true, markedIds: result.markedIds });
+    return NextResponse.json({
+      ok: true,
+      markedIds: result.markedIds,
+      calledCards: result.calledCards,
+      currentCardId: result.currentCardId,
+    });
   } catch (error) {
     if (error instanceof CardNotCalledError) {
       return NextResponse.json(

@@ -35,7 +35,7 @@ import { HistoryAndMasterBoard } from "@/components/admin/HistoryAndMasterBoard"
 import { LoteriaAlertBanner } from "@/components/admin/LoteriaAlertBanner";
 import { PlayersMonitor } from "@/components/admin/PlayersMonitor";
 import { QrAccessCard, QrAccessModal } from "@/components/admin/QrAccessModal";
-import { ResetGameModal } from "@/components/admin/ResetGameModal";
+import { ResetGameModal, type ResetRoundMode } from "@/components/admin/ResetGameModal";
 import { RouletteCaller } from "@/components/admin/RouletteCaller";
 import { WinnersHistoryPanel } from "@/components/admin/WinnersHistoryPanel";
 import { useGamePolling } from "@/hooks/useRoomState";
@@ -496,13 +496,21 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     }
   };
 
-  const handleReset = async (mode: "round" | "full") => {
-    const res = await callAdminApi({
-      action: "CREATE_OR_RESET_GAME",
-      gameId,
-      winMode: meta?.winMode ?? "THREE_IN_A_ROW",
-      keepPlayers: mode === "round",
-    });
+  const handleReset = async (mode: ResetRoundMode) => {
+    const res =
+      mode === "shuffle"
+        ? await callAdminApi({
+            action: "START_NEW_ROUND",
+            gameId,
+            winMode: meta?.winMode ?? "THREE_IN_A_ROW",
+          })
+        : await callAdminApi({
+            action: "CREATE_OR_RESET_GAME",
+            gameId,
+            winMode: meta?.winMode ?? "THREE_IN_A_ROW",
+            keepPlayers: mode === "round",
+            regenerateCartons: false,
+          });
     if (res.state) replaceData(res.state);
     seenPendingClaimKeysRef.current.clear();
   };

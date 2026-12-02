@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Check,
   Loader2,
+  Shuffle,
   Trophy,
   X,
 } from "lucide-react";
@@ -20,14 +21,16 @@ import {
 } from "@/lib/gameLogic";
 import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
-import type {
-  BrandAssets,
-  LoteriaCard,
-  PlayerItem,
-  StorageBackendMode,
-  StoredPlayerSession,
-  WinMode,
-  WinnerEntry,
+import {
+  ALLOWED_REACTION_EMOJIS,
+  type BrandAssets,
+  type LoteriaCard,
+  type PlayerItem,
+  type ReactionEmoji,
+  type StorageBackendMode,
+  type StoredPlayerSession,
+  type WinMode,
+  type WinnerEntry,
 } from "@/types/game";
 
 interface PlayerBoardProps {
@@ -45,9 +48,12 @@ interface PlayerBoardProps {
   latestRejectedClaim: PlayerItem | null;
   winnerEntry: WinnerEntry | null;
   isSubmittingClaim: boolean;
+  isShufflingNewRound?: boolean;
+  shufflingRoundNumber?: number | null;
   error: string | null;
-  onToggleMark: (cardId: string) => "marked" | "unmarked" | "blocked";
+  onToggleMark: (cardId: string) => Promise<"marked" | "unmarked" | "blocked">;
   onCallLoteria: () => Promise<void>;
+  onSendReaction: (emoji: ReactionEmoji) => Promise<boolean>;
   onDismissRejection: () => void;
 }
 
@@ -66,25 +72,35 @@ export function PlayerBoard({
   latestRejectedClaim,
   winnerEntry,
   isSubmittingClaim,
+  isShufflingNewRound = false,
+  shufflingRoundNumber = null,
   error,
   onToggleMark,
   onCallLoteria,
+  onSendReaction,
   onDismissRejection,
 }: PlayerBoardProps) {
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [shakingCardId, setShakingCardId] = useState<string | null>(null);
   const [shakeSeq, setShakeSeq] = useState(0);
   const [notCalledNotice, setNotCalledNotice] = useState<string | null>(null);
+  const [shufflePreviewGrid, setShufflePreviewGrid] = useState<LoteriaCard[] | null>(
+    null
+  );
+  const [shuffleFrame, setShuffleFrame] = useState(0);
+  const [reactionCooldownUntil, setReactionCooldownUntil] = useState<number>(0);
+  const [cooldownSeq, setCooldownSeq] = useState(0);
+  const [lastSentEmoji, setLastSentEmoji] = useState<ReactionEmoji | null>(null);
 
   const lastTapRef = useRef<Record<string, number>>({});
   const celebratedWinnerRef = useRef<string | null>(null);
   const prevReadyRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
 
   const cardMap = useMemo(() => buildCardMap(deck), [deck]);
   const markedSet = useMemo(() => new Set(session.markedIds), [session.markedIds]);
-  const calledSet = useMemo(() => new Set(calledCards), [calledCards]);
 
   const readiness = useMemo(
     () => evaluateLocalWinReadiness(session.board, session.markedIds, winMode),
@@ -92,13 +108,41 @@ export function PlayerBoard({
   );
 
   const currentCard = currentCardId ? cardMap.get(currentCardId) ?? null : null;
+  const isReactionCoolingDown = reactionCooldownUntil > Date.now();
 
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
     };
   }, []);
+
+  // Visual 9-card shuffle effect during new round regeneration (~1.35s)
+  useEffect(() => {
+    if (!isShufflingNewRound || deck.length < 9) {
+      setShufflePreviewGrid(null);
+      return;
+    }
+
+    const pickNine = () => {
+      const pool = [...deck];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      return pool.slice(0, 9);
+    };
+
+    setShufflePreviewGrid(pickNine());
+    setShuffleFrame((f) => f + 1);
+    const interval = window.setInterval(() => {
+      setShufflePreviewGrid(pickNine());
+      setShuffleFrame((f) => f + 1);
+    }, 125);
+
+    return () => window.clearInterval(interval);
+  }, [isShufflingNewRound, deck]);
 
   useEffect(() => {
     if (readiness.isReady && !prevReadyRef.current) {
@@ -123,16 +167,23 @@ export function PlayerBoard({
     }
   }, [winnerEntry]);
 
-  const handleTileTap = (cardId: string) => {
+  const handleTileTap = async (cardId: string) => {
+    if (isShufflingNewRound) return;
     const now = Date.now();
     const last = lastTapRef.current[cardId] ?? 0;
-    if (now - last < 160) return;
+    if (now - last < 140) return;
     lastTapRef.current[cardId] = now;
 
-    const alreadyMarked = markedSet.has(cardId);
+    // Optimistic immediate tactile feedback when card is already in local calledCards or unmarking
+    const isAlreadyMarked = markedSet.has(cardId);
+    const alreadyInLocalCalled = calledCards.includes(cardId);
+    if (isAlreadyMarked || alreadyInLocalCalled) {
+      if (typeof navigator !== "undefined") navigator.vibrate?.(25);
+    }
 
-    // Strict client check: if not yet called, deny cleanly with shake + discreet top pill
-    if (!alreadyMarked && !calledSet.has(cardId)) {
+    const result = await onToggleMark(cardId);
+
+    if (result === "blocked") {
       triggerHaptic([18, 28, 18]);
       setShakingCardId(cardId);
       setShakeSeq((s) => s + 1);
@@ -150,16 +201,29 @@ export function PlayerBoard({
       return;
     }
 
-    const result = onToggleMark(cardId);
-    if (result === "blocked") {
-      triggerHaptic([18, 28, 18]);
-      setShakingCardId(cardId);
-      setShakeSeq((s) => s + 1);
-      setNotCalledNotice("Esta pieza aún no ha salido");
-      return;
+    if (!isAlreadyMarked && !alreadyInLocalCalled && result === "marked") {
+      if (typeof navigator !== "undefined") navigator.vibrate?.(25);
     }
+  };
 
-    triggerHaptic(35);
+  const handleReactionTap = async (emoji: ReactionEmoji) => {
+    const now = Date.now();
+    if (now < reactionCooldownUntil) return;
+
+    if (typeof navigator !== "undefined") navigator.vibrate?.(15);
+    setLastSentEmoji(emoji);
+    setCooldownSeq((c) => c + 1);
+    setReactionCooldownUntil(now + 3000);
+
+    if (reactionTimerRef.current) {
+      window.clearTimeout(reactionTimerRef.current);
+    }
+    reactionTimerRef.current = window.setTimeout(() => {
+      setReactionCooldownUntil(0);
+      setLastSentEmoji(null);
+    }, 3000);
+
+    await onSendReaction(emoji);
   };
 
   const handleLoteriaButtonPress = async () => {
@@ -271,10 +335,24 @@ export function PlayerBoard({
 
       {/* Main Content: Discreet Top Notice + Clean 3x3 Board */}
       <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-4">
-        {/* Discreet Floating Pill when tapping an uncalled piece */}
+        {/* Discreet Floating Pill: New Round Shuffling OR Uncalled Piece Notice */}
         <div className="pointer-events-none mb-2 flex h-7 items-center justify-center">
           <AnimatePresence mode="wait">
-            {notCalledNotice && (
+            {isShufflingNewRound ? (
+              <motion.div
+                key="shuffling-pill"
+                initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                transition={{ duration: 0.18 }}
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/60 bg-white px-3.5 py-1 font-display text-xs font-bold tabular-nums text-[#022C70] shadow-soft"
+              >
+                <Shuffle className="h-3.5 w-3.5 animate-spin text-[#1D4ED8]" />
+                Barajeando nuevo cartón · Ronda #{shufflingRoundNumber ?? roundNumber}
+              </motion.div>
+            ) : notCalledNotice ? (
               <motion.div
                 key={`notice-${shakeSeq}`}
                 initial={{ opacity: 0, y: -6, scale: 0.96 }}
@@ -288,7 +366,7 @@ export function PlayerBoard({
                 <span className="h-1.5 w-1.5 rounded-full bg-[#D9232E]" />
                 {notCalledNotice}
               </motion.div>
-            )}
+            ) : null}
           </AnimatePresence>
         </div>
 
@@ -400,38 +478,52 @@ export function PlayerBoard({
             aria-label={`Cartón ${formatCardNumber(session.cartonNumber)}`}
             className="relative z-10 grid grid-cols-3 gap-2 sm:gap-2.5"
           >
-            {session.grid.map((gridCard, idx) => {
+            {(isShufflingNewRound && shufflePreviewGrid
+              ? shufflePreviewGrid
+              : session.grid
+            ).map((gridCard, idx) => {
               const card = cardMap.get(gridCard.id) ?? gridCard;
-              const isMarked = markedSet.has(card.id);
-              const isWinningCell = readiness.highlightedIndices.has(idx);
-              const isShaking = shakingCardId === card.id;
+              const isMarked = !isShufflingNewRound && markedSet.has(card.id);
+              const isWinningCell =
+                !isShufflingNewRound && readiness.highlightedIndices.has(idx);
+              const isShaking = !isShufflingNewRound && shakingCardId === card.id;
 
               return (
                 <motion.button
-                  key={card.id}
+                  key={isShufflingNewRound ? `shuf-${idx}` : card.id}
                   type="button"
+                  disabled={isShufflingNewRound}
                   animate={
-                    isShaking
-                      ? { x: [-4, 4, -4, 4, 0] }
-                      : { x: 0 }
+                    isShufflingNewRound
+                      ? {
+                          rotateY: shuffleFrame % 2 === 0 ? 14 : -14,
+                          scale: shuffleFrame % 2 === 0 ? 0.95 : 1,
+                        }
+                      : isShaking
+                        ? { x: [-4, 4, -4, 4, 0], rotateY: 0, scale: 1 }
+                        : { x: 0, rotateY: 0, scale: 1 }
                   }
                   transition={
-                    isShaking
-                      ? { duration: 0.32, ease: "easeInOut" }
-                      : { duration: 0.15 }
+                    isShufflingNewRound
+                      ? { duration: 0.12, ease: "easeInOut" }
+                      : isShaking
+                        ? { duration: 0.32, ease: "easeInOut" }
+                        : { type: "spring", stiffness: 360, damping: 24 }
                   }
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={isShufflingNewRound ? undefined : { scale: 0.96 }}
                   onClick={() => handleTileTap(card.id)}
                   aria-pressed={isMarked}
                   className={cn(
                     "relative flex aspect-[4/5] w-full flex-col items-center justify-between overflow-hidden rounded-2xl border bg-white p-2 text-center shadow-soft transition-colors focus:outline-none",
-                    isShaking
-                      ? "border-[#C8102E]/75"
-                      : isWinningCell
-                        ? "border-[#D4AF37] ring-1 ring-[#D4AF37]/45"
-                        : isMarked
-                          ? "border-[#1D4ED8]/50 bg-slate-50/40"
-                          : "border-slate-200 hover:border-slate-300"
+                    isShufflingNewRound
+                      ? "border-[#D4AF37]/60 bg-amber-50/20"
+                      : isShaking
+                        ? "border-[#C8102E]/75"
+                        : isWinningCell
+                          ? "border-[#D4AF37] ring-1 ring-[#D4AF37]/45"
+                          : isMarked
+                            ? "border-[#1D4ED8]/50 bg-slate-50/40"
+                            : "border-slate-200 hover:border-slate-300"
                   )}
                 >
                   <span className="self-start font-mono text-[10px] font-medium tabular-nums text-slate-400">
@@ -505,6 +597,73 @@ export function PlayerBoard({
                       </motion.div>
                     )}
                   </AnimatePresence>
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact Live Reactions Bar with 3s Anti-Spam Cooldown */}
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white px-3 py-2 shadow-soft">
+          <div className="flex items-center gap-1.5">
+            {isReactionCoolingDown ? (
+              <svg
+                key={`cd-${cooldownSeq}`}
+                viewBox="0 0 24 24"
+                className="h-4 w-4 -rotate-90 text-[#1D4ED8]"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  fill="none"
+                  stroke="#E2E8F0"
+                  strokeWidth="2.5"
+                />
+                <motion.circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeDasharray={56.55}
+                  initial={{ strokeDashoffset: 0 }}
+                  animate={{ strokeDashoffset: 56.55 }}
+                  transition={{ duration: 3, ease: "linear" }}
+                />
+              </svg>
+            ) : (
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            )}
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+              Reacción
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {ALLOWED_REACTION_EMOJIS.map((emoji) => {
+              const isJustSent = isReactionCoolingDown && lastSentEmoji === emoji;
+              return (
+                <motion.button
+                  key={emoji}
+                  type="button"
+                  disabled={isReactionCoolingDown}
+                  whileTap={isReactionCoolingDown ? undefined : { scale: 0.86 }}
+                  onClick={() => handleReactionTap(emoji)}
+                  aria-label={`Enviar reacción ${emoji}`}
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-xl border text-lg transition",
+                    isJustSent
+                      ? "border-[#D4AF37] bg-amber-50 scale-105"
+                      : isReactionCoolingDown
+                        ? "cursor-not-allowed border-slate-100 bg-slate-50 opacity-45"
+                        : "border-slate-200/80 bg-[#F8FAFC] hover:border-slate-300 hover:bg-white active:scale-95"
+                  )}
+                >
+                  {emoji}
                 </motion.button>
               );
             })}

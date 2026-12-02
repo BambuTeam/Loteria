@@ -69,16 +69,17 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     setResolvedGameId(true);
   }, [urlGameId]);
 
-  // Lightweight 2.5s polling against GET /api/game/state?gameId=...
+  // High-responsiveness 1s polling against GET /api/game/state?gameId=...
   const {
     data: gameState,
     loading,
     status: connectionStatus,
     refresh,
     upsertPlayerLocal,
+    syncCalledCardsLocal,
   } = useGamePolling({
     gameId: activeGameId,
-    intervalMs: 2500,
+    intervalMs: 1000,
     enabled: Boolean(activeGameId),
   });
 
@@ -97,6 +98,8 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     sessionLoaded,
     isRegistering,
     isSubmittingClaim,
+    isShufflingNewRound,
+    shufflingRoundNumber,
     hasPendingSync,
     error: joinError,
     sessionClosedNotice,
@@ -106,12 +109,14 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     register,
     toggleMark,
     callLoteria,
+    sendReaction,
     dismissRejection,
   } = usePlayerSession({
     gameState,
     gameId: activeGameId,
     connectionStatus,
     onPlayerJoined: upsertPlayerLocal,
+    onSyncCalledCards: syncCalledCardsLocal,
     onRefreshState: refresh,
     onSessionClosedByAdmin: handleSessionClosedByAdmin,
   });
@@ -151,9 +156,12 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
         latestRejectedClaim={latestRejectedClaim}
         winnerEntry={winnerEntry}
         isSubmittingClaim={isSubmittingClaim}
+        isShufflingNewRound={isShufflingNewRound}
+        shufflingRoundNumber={shufflingRoundNumber}
         error={joinError}
         onToggleMark={toggleMark}
         onCallLoteria={callLoteria}
+        onSendReaction={sendReaction}
         onDismissRejection={dismissRejection}
       />
     );

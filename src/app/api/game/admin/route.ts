@@ -37,6 +37,7 @@ export async function POST(request: NextRequest) {
       gameId?: string;
       winMode?: WinMode;
       keepPlayers?: boolean;
+      regenerateCartons?: boolean;
       playerId?: string;
       decision?: "approve" | "reject";
       place?: WinnerPlace;
@@ -61,6 +62,18 @@ export async function POST(request: NextRequest) {
           gameId,
           winMode: body.winMode,
           keepPlayers: Boolean(body.keepPlayers),
+          regenerateCartons: Boolean(body.regenerateCartons),
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "START_NEW_ROUND":
+      case "RESET_ROUND": {
+        const state = await createOrResetGame({
+          gameId,
+          winMode: body.winMode,
+          keepPlayers: true,
+          regenerateCartons: true,
         });
         return NextResponse.json({ ok: true, state });
       }
