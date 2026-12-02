@@ -238,7 +238,9 @@ export function WinnersHistoryPanel({
                     </td>
 
                     <td className="py-3.5 pr-4 text-xs font-medium text-slate-600">
-                      {formatWinModeLabel(item.winMode)}
+                      {item.sourceModule === "RAFFLE"
+                        ? `Rifa · ${item.prizeLabel || "Premio"}`
+                        : formatWinModeLabel(item.winMode)}
                     </td>
 
                     <td className="py-3.5 pr-4 font-mono text-xs tabular-nums text-slate-500">

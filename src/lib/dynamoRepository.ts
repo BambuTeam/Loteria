@@ -21,6 +21,10 @@ import {
   getDynamoDocClient as getRawDynamoDocClient,
 } from "@/lib/dynamodb";
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
+import {
+  createDefaultPartyModules,
+  normalizePartyModules,
+} from "@/lib/partyDefaults";
 import { generateId, sanitizeName } from "@/lib/utils";
 import {
   ALLOWED_REACTION_EMOJIS,
@@ -52,7 +56,7 @@ export function sanitizeGameId(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
 }
 
-function getDynamoDocClient(): DynamoDBDocumentClient | null {
+export function getDynamoDocClient(): DynamoDBDocumentClient | null {
   const raw = getRawDynamoDocClient();
   if (!raw) return null;
 
@@ -111,14 +115,14 @@ function getReactionCooldownMap(): Map<string, number> {
   return globalForMem.__tritechReactionCooldowns;
 }
 
-function getMemTable(): Map<string, Map<string, AnyTableItem>> {
+export function getMemTable(): Map<string, Map<string, AnyTableItem>> {
   if (!globalForMem.__tritechSingleTableMem) {
     globalForMem.__tritechSingleTableMem = new Map();
   }
   return globalForMem.__tritechSingleTableMem;
 }
 
-function getMemPartition(pk: string): Map<string, AnyTableItem> {
+export function getMemPartition(pk: string): Map<string, AnyTableItem> {
   const table = getMemTable();
   let partition = table.get(pk);
   if (!partition) {
@@ -657,6 +661,8 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       currentCardId: resolvedMeta.currentCardId ?? null,
       winners: resolvedMeta.winners ?? {},
       qrVisible: resolvedMeta.qrVisible !== false,
+      activeModule: resolvedMeta.activeModule ?? "LOTERIA",
+      modules: normalizePartyModules(resolvedMeta.modules),
       createdAt: resolvedMeta.createdAt,
       updatedAt: resolvedMeta.updatedAt,
     },
@@ -800,6 +806,8 @@ export async function createOrResetGame(params: {
       keepPlayers && existingMeta ? existingMeta.nextCartonNumber : 1,
     winners: {},
     qrVisible: existingMeta?.qrVisible !== false,
+    activeModule: existingMeta?.activeModule ?? "LOTERIA",
+    modules: normalizePartyModules(existingMeta?.modules),
     createdAt: existingMeta?.createdAt ?? now,
     updatedAt: now,
   };
@@ -1224,6 +1232,8 @@ export async function hardResetEvent(params: {
     nextCartonNumber: 1,
     winners: {},
     qrVisible: true,
+    activeModule: "LOTERIA",
+    modules: createDefaultPartyModules(),
     createdAt: now,
     updatedAt: now,
   };

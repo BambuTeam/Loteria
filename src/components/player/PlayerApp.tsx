@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { ExpressRegistration } from "@/components/player/ExpressRegistration";
+import { PartyModulePlayerView } from "@/components/player/PartyModulePlayerView";
 import { PlayerBoard } from "@/components/player/PlayerBoard";
 import { QrGateScreen } from "@/components/player/QrGateScreen";
 import { usePlayerSession } from "@/hooks/usePlayerSession";
@@ -75,6 +76,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     loading,
     status: connectionStatus,
     refresh,
+    replaceData,
     upsertPlayerLocal,
     syncCalledCardsLocal,
   } = useGamePolling({
@@ -137,9 +139,26 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     return <QrGateScreen brand={initialAssets.brand} reason="missing-code" />;
   }
 
-  // Player already owns a persisted 3x3 carton -> render board immediately
+  // Player already owns a persisted session -> switch seamlessly between Lotería & live Party Modules
   if (session && session.gameId === activeGameId) {
     const meta = gameState?.exists ? gameState.metadata : null;
+    const activeModule = meta?.activeModule ?? "LOTERIA";
+
+    if (meta && activeModule !== "LOTERIA") {
+      return (
+        <PartyModulePlayerView
+          brand={initialAssets.brand}
+          session={session}
+          activeModule={activeModule}
+          modules={meta.modules}
+          connectionStatus={connectionStatus}
+          storageMode={gameState?.storageMode ?? "dynamodb"}
+          onSyncState={replaceData}
+          onSendReaction={sendReaction}
+        />
+      );
+    }
+
     return (
       <PlayerBoard
         brand={initialAssets.brand}

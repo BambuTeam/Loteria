@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
+  BarChart3,
+  Bell,
   Check,
   ExternalLink,
   Eye,
   EyeOff,
+  Gift,
   Grid3X3,
+  HelpCircle,
   LayoutGrid,
   Loader2,
   Lock,
@@ -33,6 +37,7 @@ import { CatalogManager } from "@/components/admin/CatalogManager";
 import { HardResetEventModal } from "@/components/admin/HardResetEventModal";
 import { HistoryAndMasterBoard } from "@/components/admin/HistoryAndMasterBoard";
 import { LoteriaAlertBanner } from "@/components/admin/LoteriaAlertBanner";
+import { PartyModulesAdminPanel } from "@/components/admin/PartyModulesAdminPanel";
 import { PlayersMonitor } from "@/components/admin/PlayersMonitor";
 import { QrAccessCard, QrAccessModal } from "@/components/admin/QrAccessModal";
 import { ResetGameModal, type ResetRoundMode } from "@/components/admin/ResetGameModal";
@@ -50,6 +55,7 @@ import {
 import { speakCardAnnouncement, stopSpeech } from "@/lib/speech";
 import { cn } from "@/lib/utils";
 import type {
+  ActiveModule,
   AssetsCatalogPayload,
   GameStateResponse,
   LoteriaCard,
@@ -348,7 +354,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     if (!adminPin || !meta) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== "Space" && e.key !== " ") return;
-      if (tab !== "live") return;
+      if (tab !== "live" || meta.activeModule !== "LOTERIA") return;
       if (isQrModalOpen || isResetModalOpen || isHardResetModalOpen || auditedPlayerId) return;
 
       const target = e.target as HTMLElement | null;
@@ -578,6 +584,44 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     seenPendingClaimKeysRef.current.clear();
     setAuditedPlayerId(null);
     setIsEditingRound(false);
+  };
+
+  const handleSelectActiveModule = async (nextModule: ActiveModule) => {
+    if (!meta || meta.activeModule === nextModule || actionBusy) return;
+    setActionError(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi({
+        action: "SET_ACTIVE_MODULE",
+        gameId,
+        activeModule: nextModule,
+      });
+      if (res.state) replaceData(res.state);
+      setTab("live");
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "No se pudo cambiar de juego."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleModuleAdminAction = async (payload: Record<string, unknown>) => {
+    setActionError(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi({ ...payload, gameId });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo ejecutar la acción del módulo."
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleRescanAssets = async (newDeck: LoteriaCard[]) => {
@@ -988,14 +1032,59 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
           </section>
         ) : (
           <>
-            <LoteriaAlertBanner
-              pendingClaims={pendingClaims}
-              calledCards={meta.calledCards}
-              deck={deck}
-              winMode={meta.winMode}
-              historicalWinners={historicalWinners}
-              onAuditClaim={(player) => setAuditedPlayerId(player.playerId)}
-            />
+            {/* Live Multi-Game Module Selector Segmented Control */}
+            <section className="mb-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-soft lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  Juego en Vivo
+                </span>
+                <span className="hidden rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] sm:inline-flex">
+                  Misma sesión · {playersList.length} conectados
+                </span>
+              </div>
+
+              <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 text-xs font-semibold">
+                {(
+                  [
+                    { id: "LOTERIA", label: "Lotería", icon: PlayCircle },
+                    { id: "TRIVIA", label: "Trivia", icon: HelpCircle },
+                    { id: "BUZZER", label: "Timbre", icon: Bell },
+                    { id: "POLL", label: "Encuesta", icon: BarChart3 },
+                    { id: "RAFFLE", label: "Rifa", icon: Gift },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const isActive = meta.activeModule === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleSelectActiveModule(id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display font-bold transition",
+                        isActive
+                          ? "bg-[#022C70] text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {meta.activeModule === "LOTERIA" && (
+              <LoteriaAlertBanner
+                pendingClaims={pendingClaims}
+                calledCards={meta.calledCards}
+                deck={deck}
+                winMode={meta.winMode}
+                historicalWinners={historicalWinners}
+                onAuditClaim={(player) => setAuditedPlayerId(player.playerId)}
+              />
+            )}
 
             {/* Compact Rule Selector + Round & Game Switcher */}
             <section className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-soft md:flex-row md:items-center md:justify-between">
@@ -1119,27 +1208,37 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               <div className="space-y-6">
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                   <div className="lg:col-span-8">
-                    <RouletteCaller
-                      brand={initialAssets.brand}
-                      displayedCard={displayedCard}
-                      isSpinning={isSpinning}
-                      isDrawing={isDrawing}
-                      roundNumber={meta.roundNumber}
-                      calledCount={meta.calledCards.length}
-                      totalCount={meta.totalDeckCount}
-                      remainingCount={meta.remainingCount}
-                      winners={winnersList}
-                      onSpin={handleSpin}
-                      onRepeatAnnouncement={
-                        displayedCard
-                          ? () =>
-                              speakCardAnnouncement(displayedCard.nombre, {
-                                enabled: true,
-                              })
-                          : undefined
-                      }
-                      onOpenReset={() => setIsResetModalOpen(true)}
-                    />
+                    {meta.activeModule === "LOTERIA" ? (
+                      <RouletteCaller
+                        brand={initialAssets.brand}
+                        displayedCard={displayedCard}
+                        isSpinning={isSpinning}
+                        isDrawing={isDrawing}
+                        roundNumber={meta.roundNumber}
+                        calledCount={meta.calledCards.length}
+                        totalCount={meta.totalDeckCount}
+                        remainingCount={meta.remainingCount}
+                        winners={winnersList}
+                        onSpin={handleSpin}
+                        onRepeatAnnouncement={
+                          displayedCard
+                            ? () =>
+                                speakCardAnnouncement(displayedCard.nombre, {
+                                  enabled: true,
+                                })
+                            : undefined
+                        }
+                        onOpenReset={() => setIsResetModalOpen(true)}
+                      />
+                    ) : (
+                      <PartyModulesAdminPanel
+                        activeModule={meta.activeModule}
+                        modules={meta.modules}
+                        players={playersList}
+                        busy={actionBusy}
+                        onAdminAction={handleModuleAdminAction}
+                      />
+                    )}
                   </div>
 
                   <aside className="space-y-6 lg:col-span-4">
@@ -1163,11 +1262,13 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                   </aside>
                 </div>
 
-                <HistoryAndMasterBoard
-                  deck={deck}
-                  calledCards={meta.calledCards}
-                  currentCardId={meta.currentCardId}
-                />
+                {meta.activeModule === "LOTERIA" && (
+                  <HistoryAndMasterBoard
+                    deck={deck}
+                    calledCards={meta.calledCards}
+                    currentCardId={meta.currentCardId}
+                  />
+                )}
               </div>
             )}
 

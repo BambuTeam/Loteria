@@ -13,7 +13,14 @@ import {
   setGameWinMode,
   toggleHistoricalWinnerPrize,
 } from "@/lib/dynamoRepository";
-import type { WinMode, WinnerPlace } from "@/types/game";
+import {
+  runBuzzerAdminAction,
+  runPollAdminAction,
+  runRaffleAdminAction,
+  runTriviaAdminAction,
+  setActiveModule,
+} from "@/lib/partyModulesRepository";
+import type { ActiveModule, WinMode, WinnerPlace } from "@/types/game";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +53,27 @@ export async function POST(request: NextRequest) {
       qrVisible?: boolean;
       roundNumber?: number;
       clearHistoricalWinners?: boolean;
+      activeModule?: ActiveModule;
+      subAction?: string;
+      questionIndex?: number;
+      durationSec?: number;
+      question?:
+        | string
+        | {
+            question: string;
+            options: [string, string, string, string];
+            correctIndex: number;
+            category?: string;
+          };
+      questionId?: string;
+      promptText?: string;
+      playerName?: string;
+      department?: string;
+      delta?: number;
+      options?: string[];
+      allowConnectedPlayersAsOptions?: boolean;
+      prizeName?: string;
+      excludePreviousWinners?: boolean;
     };
 
     const action = body.action;
@@ -198,6 +226,108 @@ export async function POST(request: NextRequest) {
           gameId,
           winMode: body.winMode,
           clearHistoricalWinners: Boolean(body.clearHistoricalWinners),
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "SET_ACTIVE_MODULE": {
+        if (!gameId || !body.activeModule) {
+          return NextResponse.json(
+            { error: "gameId y activeModule son obligatorios." },
+            { status: 400 }
+          );
+        }
+        const state = await setActiveModule(gameId, body.activeModule);
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "TRIVIA_ACTION": {
+        if (!gameId || !body.subAction) {
+          return NextResponse.json(
+            { error: "gameId y subAction son obligatorios para TRIVIA_ACTION." },
+            { status: 400 }
+          );
+        }
+        const state = await runTriviaAdminAction({
+          gameId,
+          subAction: body.subAction as
+            | "START_QUESTION"
+            | "REVEAL_ANSWER"
+            | "SHOW_LEADERBOARD"
+            | "NEXT_QUESTION"
+            | "ADD_QUESTION"
+            | "DELETE_QUESTION"
+            | "RESET_TRIVIA",
+          questionIndex: body.questionIndex,
+          durationSec: body.durationSec,
+          question:
+            typeof body.question === "object" && body.question !== null
+              ? body.question
+              : undefined,
+          questionId: body.questionId,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "BUZZER_ACTION": {
+        if (!gameId || !body.subAction) {
+          return NextResponse.json(
+            { error: "gameId y subAction son obligatorios para BUZZER_ACTION." },
+            { status: 400 }
+          );
+        }
+        const state = await runBuzzerAdminAction({
+          gameId,
+          subAction: body.subAction as
+            | "SET_PROMPT"
+            | "OPEN_BUZZER"
+            | "RESET_BUZZER"
+            | "AWARD_POINTS",
+          promptText: body.promptText,
+          playerId: body.playerId,
+          playerName: body.playerName,
+          department: body.department,
+          delta: body.delta,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "POLL_ACTION": {
+        if (!gameId || !body.subAction) {
+          return NextResponse.json(
+            { error: "gameId y subAction son obligatorios para POLL_ACTION." },
+            { status: 400 }
+          );
+        }
+        const state = await runPollAdminAction({
+          gameId,
+          subAction: body.subAction as
+            | "START_POLL"
+            | "CLOSE_POLL"
+            | "REOPEN_POLL",
+          question: typeof body.question === "string" ? body.question : undefined,
+          options: body.options,
+          allowConnectedPlayersAsOptions: body.allowConnectedPlayersAsOptions,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "RAFFLE_ACTION": {
+        if (!gameId || !body.subAction) {
+          return NextResponse.json(
+            { error: "gameId y subAction son obligatorios para RAFFLE_ACTION." },
+            { status: 400 }
+          );
+        }
+        const state = await runRaffleAdminAction({
+          gameId,
+          subAction: body.subAction as
+            | "UPDATE_SETTINGS"
+            | "SPIN_RAFFLE"
+            | "REVEAL_RAFFLE_WINNER"
+            | "RESET_RAFFLE",
+          prizeName: body.prizeName,
+          excludePreviousWinners: body.excludePreviousWinners,
         });
         return NextResponse.json({ ok: true, state });
       }

@@ -43,9 +43,105 @@ export interface AssetsCatalogPayload {
 
 export type WinMode = "FULL_CARD" | "THREE_IN_A_ROW";
 
+export type ActiveModule = "LOTERIA" | "TRIVIA" | "BUZZER" | "POLL" | "RAFFLE";
+
 export type GameStatus = "WAITING" | "PLAYING" | "FINISHED";
 
 export type WinnerPlace = 1 | 2 | 3;
+
+export interface TriviaQuestion {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  category?: string;
+}
+
+export interface TriviaPlayerAnswer {
+  playerId: string;
+  playerName: string;
+  department: string;
+  optionIndex: number;
+  answeredAt: number;
+  isCorrect: boolean;
+  pointsAwarded: number;
+}
+
+export interface TriviaScoreEntry {
+  playerId: string;
+  playerName: string;
+  department: string;
+  points: number;
+  correctCount: number;
+}
+
+export interface TriviaModuleState {
+  status: "IDLE" | "QUESTION" | "REVEAL" | "LEADERBOARD";
+  currentQuestionIndex: number;
+  questionStartedAt: number | null;
+  durationSec: number;
+  questions: TriviaQuestion[];
+  answersByQuestion: Record<string, Record<string, TriviaPlayerAnswer>>;
+  scores: Record<string, TriviaScoreEntry>;
+}
+
+export interface BuzzerEntry {
+  playerId: string;
+  playerName: string;
+  department: string;
+  timestampMs: number;
+  deltaMs: number;
+}
+
+export interface BuzzerScoreEntry {
+  playerId: string;
+  playerName: string;
+  department: string;
+  points: number;
+}
+
+export interface BuzzerModuleState {
+  status: "LOCKED" | "OPEN" | "WINNER";
+  promptText: string;
+  openedAt: number | null;
+  buzzes: BuzzerEntry[];
+  scores: Record<string, BuzzerScoreEntry>;
+}
+
+export interface PollModuleState {
+  pollId: string;
+  status: "OPEN" | "CLOSED";
+  question: string;
+  options: string[];
+  allowConnectedPlayersAsOptions: boolean;
+  votes: Record<string, number>;
+  playerVotes: Record<string, string>;
+}
+
+export interface RaffleParticipant {
+  playerId: string;
+  playerName: string;
+  department: string;
+  cartonNumber?: number;
+}
+
+export interface RaffleModuleState {
+  status: "IDLE" | "SPINNING" | "WINNER";
+  prizeName: string;
+  excludePreviousWinners: boolean;
+  spinId: string | null;
+  spinStartedAt: number | null;
+  candidates: RaffleParticipant[];
+  selectedWinner: RaffleParticipant | null;
+  previousWinnerIds: string[];
+}
+
+export interface PartyModulesState {
+  trivia: TriviaModuleState;
+  buzzer: BuzzerModuleState;
+  poll: PollModuleState;
+  raffle: RaffleModuleState;
+}
 
 export interface WinnerEntry {
   place: WinnerPlace;
@@ -77,6 +173,8 @@ export interface HistoricalWinnerItem {
   place: WinnerPlace;
   wonAt: string;
   prizeDelivered: boolean;
+  sourceModule?: ActiveModule;
+  prizeLabel?: string;
 }
 
 export type ClaimStatus = "none" | "pending" | "approved" | "rejected";
@@ -133,6 +231,8 @@ export interface GameMetadataItem {
   nextCartonNumber: number;
   winners: Record<string, WinnerEntry>;
   qrVisible?: boolean;
+  activeModule?: ActiveModule;
+  modules?: PartyModulesState;
   createdAt: number;
   updatedAt: number;
 }
@@ -237,6 +337,8 @@ export interface GameStateResponse {
     currentCardId: string | null;
     winners: Record<string, WinnerEntry>;
     qrVisible: boolean;
+    activeModule: ActiveModule;
+    modules: PartyModulesState;
     createdAt: number;
     updatedAt: number;
   } | null;

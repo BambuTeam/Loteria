@@ -5,9 +5,13 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  BarChart3,
+  Bell,
   Eye,
   EyeOff,
+  Gift,
   Grid3X3,
+  HelpCircle,
   Loader2,
   Maximize,
   Minimize,
@@ -20,6 +24,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { CardVisual } from "@/components/CardVisual";
+import { ProjectorPartyStage } from "@/components/projector/ProjectorPartyStage";
 import { useGamePolling } from "@/hooks/useRoomState";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { buildCardMap, formatWinModeLabel } from "@/lib/gameLogic";
@@ -556,7 +561,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     );
   }
 
+  const activeModule = meta.activeModule ?? "LOTERIA";
   const isWaiting =
+    activeModule === "LOTERIA" &&
     !isShuffling &&
     (meta.status === "WAITING" ||
       meta.calledCards.length === 0 ||
@@ -570,6 +577,16 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   );
   const modeLabel =
     meta.winMode === "THREE_IN_A_ROW" ? "MODO: 3 EN LÍNEA" : "MODO: CARTÓN LLENO";
+  const headerModuleLabel =
+    activeModule === "TRIVIA"
+      ? "TRIVIA EN VIVO"
+      : activeModule === "BUZZER"
+        ? "TIMBRE RÁPIDO"
+        : activeModule === "POLL"
+          ? "VOTACIÓN EN VIVO"
+          : activeModule === "RAFFLE"
+            ? "RIFA EN VIVO"
+            : modeLabel;
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
@@ -598,30 +615,63 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           <div
             className={cn(
               "inline-flex items-center gap-2.5 rounded-xl px-5 py-2 text-white",
-              meta.winMode === "THREE_IN_A_ROW" ? "bg-[#1D4ED8]" : "bg-[#022C70]"
+              activeModule === "RAFFLE"
+                ? "bg-[#C8102E]"
+                : activeModule === "LOTERIA" && meta.winMode === "THREE_IN_A_ROW"
+                  ? "bg-[#1D4ED8]"
+                  : "bg-[#022C70]"
             )}
           >
-            {meta.winMode === "THREE_IN_A_ROW" ? (
+            {activeModule === "TRIVIA" ? (
+              <HelpCircle className="h-4 w-4" />
+            ) : activeModule === "BUZZER" ? (
+              <Bell className="h-4 w-4" />
+            ) : activeModule === "POLL" ? (
+              <BarChart3 className="h-4 w-4" />
+            ) : activeModule === "RAFFLE" ? (
+              <Gift className="h-4 w-4" />
+            ) : meta.winMode === "THREE_IN_A_ROW" ? (
               <Minus className="h-4 w-4 rotate-[-45deg] stroke-[3]" />
             ) : (
               <Grid3X3 className="h-4 w-4" />
             )}
             <span className="font-display text-base font-bold tracking-[-0.01em] xl:text-xl">
-              {modeLabel}
+              {headerModuleLabel}
             </span>
-            <span className="ml-1 rounded-md bg-white/15 px-2 py-0.5 font-display text-xs font-bold tabular-nums">
-              Ronda {meta.roundNumber}
-            </span>
+            {activeModule === "LOTERIA" && (
+              <span className="ml-1 rounded-md bg-white/15 px-2 py-0.5 font-display text-xs font-bold tabular-nums">
+                Ronda {meta.roundNumber}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
             <div className="text-right">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Cartas
+                {activeModule === "LOTERIA"
+                  ? "Cartas"
+                  : activeModule === "TRIVIA"
+                    ? "Pregunta"
+                    : "Conectados"}
               </p>
               <p className="font-display text-2xl font-bold tabular-nums tracking-[-0.02em] text-slate-900 xl:text-3xl">
-                {headerCalledCount}{" "}
-                <span className="font-semibold text-slate-400">/ {totalCount}</span>
+                {activeModule === "LOTERIA" ? (
+                  <>
+                    {headerCalledCount}{" "}
+                    <span className="font-semibold text-slate-400">
+                      / {totalCount}
+                    </span>
+                  </>
+                ) : activeModule === "TRIVIA" ? (
+                  <>
+                    {meta.modules.trivia.currentQuestionIndex + 1}{" "}
+                    <span className="font-semibold text-slate-400">
+                      / {meta.modules.trivia.questions.length}
+                    </span>
+                  </>
+                ) : (
+                  playersCount
+                )}
               </p>
             </div>
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
@@ -703,8 +753,18 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             </AnimatePresence>
           </div>
 
-          <AnimatePresence mode="wait">
-            {isShuffling && shuffleCard ? (
+          {activeModule !== "LOTERIA" ? (
+            <ProjectorPartyStage
+              activeModule={activeModule}
+              modules={meta.modules}
+              players={players}
+              brand={initialAssets.brand}
+              soundEnabled={voiceEnabled}
+            />
+          ) : (
+            <>
+              <AnimatePresence mode="wait">
+                {isShuffling && shuffleCard ? (
               <motion.div
                 key="roulette-stage"
                 initial={{ opacity: 0, scale: 0.96 }}
@@ -841,6 +901,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 </div>
               ))}
             </div>
+          )}
+            </>
           )}
         </section>
 
@@ -987,7 +1049,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-soft lg:min-h-0"
           >
-            {isQrVisible && visibleHistoryCards.length === 0 ? (
+            {(isQrVisible && visibleHistoryCards.length === 0) ||
+            activeModule !== "LOTERIA" ? (
               <>
                 <div className="mb-3 flex shrink-0 items-center justify-between">
                   <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
