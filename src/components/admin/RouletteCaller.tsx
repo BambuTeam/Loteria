@@ -46,13 +46,13 @@ export function RouletteCaller({
       {/* Top Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="rounded-lg bg-[#022C70] px-2.5 py-1 text-xs font-semibold text-white">
+          <span className="rounded-lg bg-[#022C70] px-2.5 py-1 font-display text-xs font-bold tabular-nums text-white">
             Ronda {roundNumber}
           </span>
-          <span className="font-mono text-xs font-semibold tabular-nums text-slate-700">
+          <span className="font-display text-xs font-bold tabular-nums text-slate-700">
             {calledCount} / {totalCount}
           </span>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs tabular-nums text-slate-400">
             {remainingCount === 0
               ? "Mazo completo"
               : `${remainingCount} restantes`}
@@ -120,7 +120,7 @@ export function RouletteCaller({
                 <CardVisual card={displayedCard} size="projector" priority />
               </div>
 
-              <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
+              <h2 className="font-display text-3xl font-extrabold tracking-[-0.03em] leading-[1.08] text-slate-900 sm:text-4xl">
                 {displayedCard.nombre}
               </h2>
             </motion.div>
@@ -140,7 +140,7 @@ export function RouletteCaller({
                   className="h-full w-full object-contain"
                 />
               </div>
-              <h2 className="mt-5 text-xl font-bold tracking-tight text-slate-900">
+              <h2 className="mt-5 font-display text-xl font-bold tracking-[-0.02em] tabular-nums text-slate-900">
                 Ronda {roundNumber} lista
               </h2>
               <p className="mt-1.5 text-sm text-slate-500">
@@ -162,7 +162,7 @@ export function RouletteCaller({
           onClick={onSpin}
           disabled={isBusy || isFinished}
           className={cn(
-            "inline-flex w-full max-w-md items-center justify-center gap-2.5 rounded-xl px-7 py-3.5 text-sm font-semibold text-white transition active:scale-[0.99]",
+            "inline-flex w-full max-w-md items-center justify-center gap-2.5 rounded-xl px-7 py-3.5 font-display text-sm font-bold tracking-[-0.01em] text-white transition active:scale-[0.99]",
             isFinished
               ? "cursor-not-allowed bg-slate-300 text-slate-600"
               : isBusy
@@ -202,7 +202,7 @@ export function RouletteCaller({
       {/* Current Round Winners Strip */}
       {winners.length > 0 && (
         <div className="mt-6 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4">
-          <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <div className="mb-2.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] tabular-nums text-slate-400">
             <Trophy className="h-3.5 w-3.5 text-[#022C70]" />
             Ganadores · Ronda {roundNumber}
           </div>

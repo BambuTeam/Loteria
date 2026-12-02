@@ -101,7 +101,7 @@ export function WinnersHistoryPanel({
             <Trophy className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="font-display text-base font-bold tracking-[-0.02em] text-slate-900">
               Registro de Ganadores (Historial)
             </h2>
             <p className="text-xs text-slate-500">
@@ -197,7 +197,7 @@ export function WinnersHistoryPanel({
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[680px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400">
                 <th className="py-2.5 pr-4">Ganador</th>
                 <th className="py-2.5 pr-4">Departamento</th>
                 <th className="py-2.5 pr-4">Ronda</th>

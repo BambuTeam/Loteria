@@ -656,7 +656,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               </div>
             </div>
 
-            <h1 className="mt-6 text-xl font-bold text-slate-900">
+            <h1 className="mt-6 font-display text-xl font-bold tracking-[-0.02em] text-slate-900">
               Control de Partida
             </h1>
             <p className="mt-1 text-sm text-slate-500">
@@ -682,7 +682,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             <button
               type="submit"
               disabled={pinVerifying}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] py-3 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] py-3 font-display text-sm font-bold tracking-[-0.01em] text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
             >
               {pinVerifying ? (
                 <>
@@ -923,7 +923,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-[#022C70]">
               <PlusCircle className="h-7 w-7" />
             </div>
-            <h2 className="mt-4 text-xl font-bold text-slate-900">
+            <h2 className="mt-4 font-display text-xl font-bold tracking-[-0.02em] text-slate-900">
               Iniciar nueva partida
             </h2>
             <p className="mt-1.5 text-sm text-slate-500">

@@ -85,7 +85,7 @@ export function PlayersMonitor({
             <Users className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-extrabold text-slate-900">
+            <h3 className="font-display text-sm font-bold tracking-[-0.01em] tabular-nums text-slate-900">
               Jugadores Activos en esta Ronda ({players.length})
             </h3>
             <p className="text-xs text-slate-500">
@@ -151,10 +151,10 @@ export function PlayersMonitor({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                    <span className="rounded-md bg-[#022C70] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    <span className="rounded-md bg-[#022C70] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
                       {formatCardNumber(player.cartonNumber)}
                     </span>
-                    <span className="truncate text-sm font-bold text-slate-900">
+                    <span className="truncate font-display text-sm font-bold tracking-[-0.01em] text-slate-900">
                       {player.playerName}
                     </span>
                     {win && (
@@ -186,7 +186,7 @@ export function PlayersMonitor({
                     </div>
                     <span
                       className={cn(
-                        "w-16 text-right font-mono text-[11px] font-bold",
+                        "w-16 text-right font-mono text-[11px] font-bold tabular-nums",
                         readiness.isReady ? "text-emerald-600" : "text-slate-500"
                       )}
                     >

@@ -9,11 +9,17 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
+        display: [
+          "var(--font-display)",
           "-apple-system",
           "BlinkMacSystemFont",
-          '"SF Pro Display"',
-          '"Inter"',
+          '"Segoe UI"',
+          "sans-serif",
+        ],
+        sans: [
+          "var(--font-sans)",
+          "-apple-system",
+          "BlinkMacSystemFont",
           '"Segoe UI"',
           "Roboto",
           "Helvetica",

@@ -98,7 +98,7 @@ export function QrGateScreen({ brand, reason }: QrGateScreenProps) {
             </div>
           )}
 
-          <h1 className="mt-5 text-xl font-bold leading-snug tracking-tight text-slate-900">
+          <h1 className="mt-5 font-display text-xl font-bold leading-snug tracking-[-0.02em] text-slate-900">
             {headline}
           </h1>
 

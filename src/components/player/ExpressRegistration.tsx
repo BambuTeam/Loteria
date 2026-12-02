@@ -130,7 +130,7 @@ export function ExpressRegistration({
 
             <div className="mt-4 border-t border-slate-100 pt-4">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                <div className="flex items-center gap-2 text-xs font-medium tabular-nums text-slate-500">
                   <span>Ronda {roundNumber}</span>
                   <span>·</span>
                   <span className="font-semibold text-[#022C70]">{modeLabel}</span>
@@ -160,7 +160,7 @@ export function ExpressRegistration({
                   />
                 </motion.div>
                 <div className="min-w-0">
-                  <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                  <h1 className="font-display text-xl font-bold tracking-[-0.02em] text-slate-900 sm:text-2xl">
                     Lotería Grupo Tritech
                   </h1>
                   <p className="mt-0.5 text-sm text-slate-500">
@@ -254,7 +254,7 @@ export function ExpressRegistration({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3.5 text-base font-semibold text-white transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-400"
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3.5 font-display text-base font-bold tracking-[-0.01em] text-white transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {isSubmitting ? (
                 <>

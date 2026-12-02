@@ -445,7 +445,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             />
           </div>
 
-          <h1 className="mt-5 text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-5 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900">
             Lotería Grupo Tritech
           </h1>
           <p className="mt-2 max-w-md text-base text-slate-500">
@@ -539,22 +539,22 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             ) : (
               <Grid3X3 className="h-4 w-4" />
             )}
-            <span className="text-base font-bold tracking-wide xl:text-xl">
+            <span className="font-display text-base font-bold tracking-[-0.01em] xl:text-xl">
               {modeLabel}
             </span>
-            <span className="ml-1 rounded-md bg-white/15 px-2 py-0.5 text-xs font-semibold">
+            <span className="ml-1 rounded-md bg-white/15 px-2 py-0.5 font-display text-xs font-bold tabular-nums">
               Ronda {meta.roundNumber}
             </span>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="text-right">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                 Cartas
               </p>
-              <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 xl:text-3xl">
+              <p className="font-display text-2xl font-bold tabular-nums tracking-[-0.02em] text-slate-900 xl:text-3xl">
                 {headerCalledCount}{" "}
-                <span className="text-slate-400">/ {totalCount}</span>
+                <span className="font-semibold text-slate-400">/ {totalCount}</span>
               </p>
             </div>
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
@@ -638,7 +638,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   </AnimatePresence>
                 </div>
 
-                <p className="text-2xl font-semibold tracking-tight text-slate-400 xl:text-3xl">
+                <p className="font-display text-2xl font-bold tracking-[-0.02em] text-slate-400 xl:text-3xl">
                   {shuffleCard.nombre}
                 </p>
               </motion.div>
@@ -660,11 +660,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   className="h-28 w-auto max-w-[92%] object-contain sm:h-36 xl:h-44"
                 />
 
-                <p className="mt-6 text-sm font-semibold uppercase tracking-widest text-[#1D4ED8]">
+                <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1D4ED8] tabular-nums">
                   Ronda {meta.roundNumber} · {formatWinModeLabel(meta.winMode)}
                 </p>
 
-                <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl xl:text-5xl">
+                <h1 className="mt-2 font-display text-3xl font-extrabold tracking-[-0.03em] leading-[1.08] text-slate-900 sm:text-4xl xl:text-5xl">
                   Escanea el QR para unirte
                 </h1>
                 <p className="mt-2.5 text-base text-slate-500 sm:text-lg xl:text-xl">
@@ -673,9 +673,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
                 <div className="mt-7 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
                   <Users className="h-5 w-5 text-[#022C70]" />
-                  <span className="text-lg font-semibold tabular-nums text-slate-900">
+                  <span className="font-display text-lg font-bold tabular-nums text-slate-900">
                     {playersCount}{" "}
-                    {playersCount === 1 ? "conectado" : "conectados"}
+                    <span className="font-sans text-base font-medium text-slate-600">
+                      {playersCount === 1 ? "conectado" : "conectados"}
+                    </span>
                   </span>
                 </div>
               </motion.div>
@@ -692,7 +694,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 }}
                 className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center"
               >
-                <span className="rounded-xl bg-[#C8102E] px-4 py-1.5 font-mono text-base font-bold tabular-nums text-white shadow-soft xl:text-lg">
+                <span className="rounded-xl bg-[#C8102E] px-4 py-1.5 font-display text-xs font-bold uppercase tracking-[0.14em] tabular-nums text-white shadow-soft sm:text-sm">
                   Carta #{revealedTurn}
                 </span>
 
@@ -709,7 +711,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   />
                 </div>
 
-                <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl xl:text-6xl 2xl:text-7xl">
+                <h1 className="font-display text-4xl font-extrabold tracking-[-0.03em] leading-[1.05] text-slate-900 sm:text-5xl lg:text-6xl">
                   {displayedCard.nombre}
                 </h1>
               </motion.div>
@@ -775,11 +777,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
             {/* Card Header with Persistent DynamoDB Toggle */}
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-semibold text-[#022C70]">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                   {isQrVisible ? "Únete al juego" : "Jugadores activos"}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono font-semibold tabular-nums text-slate-600">
+                <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-display text-xs font-bold tabular-nums text-slate-700">
                   <Users className="h-3 w-3" />
                   {playersCount}
                 </span>
@@ -883,10 +885,10 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             {isQrVisible && visibleHistoryCards.length === 0 ? (
               <>
                 <div className="mb-3 flex shrink-0 items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Jugadores en esta ronda
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                    Jugadores activos
                   </h2>
-                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                  <span className="font-display text-xs font-bold tabular-nums text-slate-600">
                     {activePlayersNewestFirst.length}
                   </span>
                 </div>
@@ -919,10 +921,10 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
             ) : (
               <>
                 <div className="mb-3 flex shrink-0 items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                     Historial
                   </h2>
-                  <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+                  <span className="font-display text-xs font-bold tabular-nums text-slate-600">
                     {visibleHistoryCards.length}
                   </span>
                 </div>
@@ -1092,17 +1094,17 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   />
                 </motion.div>
 
-                <p className="mt-4 text-sm font-bold uppercase tracking-[0.22em] text-[#C8102E]">
+                <p className="mt-4 font-display text-xs font-bold uppercase tracking-[0.2em] text-[#C8102E] sm:text-sm">
                   ¡Tenemos Lotería!
                 </p>
 
-                <p className="mt-2 text-xl font-semibold text-[#022C70]">
+                <p className="mt-2 font-display text-xl font-bold tracking-[-0.01em] tabular-nums text-[#022C70]">
                   {formatPlaceLabel(activeCelebration.place)} ·{" "}
                   {formatWinModeLabel(activeCelebration.winMode)} · Ronda{" "}
                   {activeCelebration.roundNumber || meta.roundNumber}
                 </p>
 
-                <h2 className="mt-4 text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl">
+                <h2 className="mt-4 font-display text-5xl font-extrabold tracking-[-0.03em] leading-[1.05] text-slate-900 sm:text-6xl">
                   {activeCelebration.playerName}
                 </h2>
 
@@ -1110,7 +1112,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   <span className="rounded-xl border border-[#D4AF37]/50 bg-amber-50/50 px-4 py-2 text-lg font-semibold text-slate-800">
                     {activeCelebration.department}
                   </span>
-                  <span className="rounded-xl border border-[#D4AF37]/60 bg-[#C8102E] px-4 py-2 font-mono text-lg font-bold tabular-nums text-white shadow-soft">
+                  <span className="rounded-xl border border-[#D4AF37]/60 bg-[#C8102E] px-4 py-2 font-display text-lg font-bold tabular-nums text-white shadow-soft">
                     Cartón {formatCardNumber(activeCelebration.cartonNumber)}
                   </span>
                 </div>

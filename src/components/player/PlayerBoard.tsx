@@ -214,10 +214,10 @@ export function PlayerBoard({
           {/* Row 2: Player Identity + Round & Rule */}
           <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-slate-100 pt-2.5">
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-slate-900">
+              <p className="truncate font-display text-sm font-bold tracking-[-0.02em] text-slate-900">
                 {session.playerName}
               </p>
-              <p className="truncate text-xs text-slate-500">
+              <p className="truncate text-xs tabular-nums text-slate-500">
                 {session.department} · Ronda {roundNumber}
               </p>
             </div>
@@ -226,7 +226,7 @@ export function PlayerBoard({
               <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-xs font-semibold text-[#022C70]">
                 {winModeLabel}
               </span>
-              <span className="font-mono text-xs font-semibold tabular-nums text-slate-500">
+              <span className="font-display text-xs font-bold tabular-nums text-slate-500">
                 {session.markedIds.length}/9
               </span>
             </div>
@@ -447,7 +447,7 @@ export function PlayerBoard({
                     />
                   </div>
 
-                  <span className="line-clamp-2 w-full px-0.5 text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
+                  <span className="line-clamp-2 w-full px-0.5 font-sans text-[11px] font-semibold leading-tight tracking-[-0.01em] text-slate-800 sm:text-xs">
                     {card.nombre}
                   </span>
 
@@ -526,7 +526,7 @@ export function PlayerBoard({
             }}
             transition={{ duration: 0.25, ease: "easeOut" }}
             className={cn(
-              "inline-flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-4 text-[15px] font-semibold tracking-tight transition-all duration-300",
+              "inline-flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-4 font-display text-[15px] font-bold tracking-[-0.01em] transition-all duration-300",
               activePendingClaim || isSubmittingClaim
                 ? "cursor-wait bg-[#022C70] text-white"
                 : readiness.isReady
@@ -593,7 +593,7 @@ export function PlayerBoard({
               <p className="mt-4 font-mono text-xs font-semibold tabular-nums text-slate-500">
                 Cartón {formatCardNumber(session.cartonNumber)}
               </p>
-              <h2 className="mt-1 text-lg font-bold text-slate-900">
+              <h2 className="mt-1 font-display text-lg font-bold tracking-[-0.02em] text-slate-900">
                 Validando tu cartón
               </h2>
               <p className="mt-1.5 text-sm text-slate-500">
@@ -638,23 +638,23 @@ export function PlayerBoard({
                   <Trophy className="h-7 w-7 text-[#F3D57C]" />
                 </div>
 
-                <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-emerald-700">
                   Ganador confirmado · Ronda {roundNumber}
                 </p>
-                <h2 className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
+                <h2 className="mt-1 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900">
                   {formatPlaceLabel(winnerEntry.place)}
                 </h2>
-                <p className="mt-2 text-base font-semibold text-slate-800">
+                <p className="mt-2 font-display text-base font-bold tracking-[-0.01em] text-slate-800">
                   {session.playerName}
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs tabular-nums text-slate-500">
                   {session.department} · Cartón {formatCardNumber(session.cartonNumber)}
                 </p>
 
                 <button
                   type="button"
                   onClick={() => setShowWinnerModal(false)}
-                  className="mt-6 w-full rounded-2xl bg-[#022C70] py-3.5 text-sm font-semibold text-white transition hover:bg-[#1D4ED8]"
+                  className="mt-6 w-full rounded-2xl bg-[#022C70] py-3.5 font-display text-sm font-bold tracking-[-0.01em] text-white transition hover:bg-[#1D4ED8]"
                 >
                   Continuar
                 </button>
