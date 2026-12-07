@@ -138,6 +138,21 @@ export function PartyModulePlayerView({
           ? "Votación"
           : "Rifa en Vivo";
 
+  const contextualGuide =
+    activeModule === "TRIVIA"
+      ? modules.trivia.status === "IDLE"
+        ? "Mira la pantalla principal · El animador iniciará pronto"
+        : "Responde rápido para ganar más puntos"
+      : activeModule === "BUZZER"
+        ? modules.buzzer.status === "LOCKED"
+          ? "Mira la pantalla principal · Espera la señal para tocar"
+          : "¡Toca el botón apenas sepas la respuesta!"
+        : activeModule === "POLL"
+          ? modules.poll.status === "OPEN"
+            ? "Elige tu opción en 1 toque"
+            : "Votación cerrada · Mira los resultados en pantalla"
+          : "Mira la pantalla principal · Tu boleto está participando";
+
   return (
     <div className="flex min-h-dvh flex-col bg-[#F8FAFC] select-none">
       <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
@@ -189,6 +204,14 @@ export function PartyModulePlayerView({
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-5">
+        {/* Contextual 1-Line Guidance Pill */}
+        <div className="mb-3 flex justify-center">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white px-3.5 py-1 text-[11px] font-medium text-slate-600 shadow-sm">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#1D4ED8]" />
+            <span>{contextualGuide}</span>
+          </div>
+        </div>
+
         {localError && (
           <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-[#C8102E]">
             {localError}

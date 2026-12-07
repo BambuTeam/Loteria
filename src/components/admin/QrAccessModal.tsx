@@ -180,6 +180,9 @@ interface QrAccessModalProps {
   gameId: string;
   onPlayUrlChange: (url: string) => void;
   playerCount: number;
+  qrVisibleInProjector?: boolean;
+  onToggleProjectorQr?: () => Promise<void>;
+  togglingProjectorQr?: boolean;
 }
 
 export function QrAccessModal({
@@ -189,6 +192,9 @@ export function QrAccessModal({
   gameId,
   onPlayUrlChange,
   playerCount,
+  qrVisibleInProjector = true,
+  onToggleProjectorQr,
+  togglingProjectorQr = false,
 }: QrAccessModalProps) {
   const [editingUrl, setEditingUrl] = useState(false);
   const [draftUrl, setDraftUrl] = useState(playUrl);
@@ -259,27 +265,58 @@ export function QrAccessModal({
                 {playerCount === 1 ? "jugador conectado" : "jugadores conectados"}
               </span>
 
-              <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-[#022C70] sm:text-4xl">
-                Escanea para recibir tu Cartón 3×3
+              <h2 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.03em] text-[#022C70] sm:text-4xl">
+                QR de Acceso al Evento
               </h2>
-              <p className="mt-2 text-base text-slate-500">
-                Lotería Corporativa Grupo Tritech · Cartón único por dispositivo
+              <p className="mt-1.5 text-sm text-slate-500">
+                Grupo Tritech · Un solo escaneo funciona para todas las dinámicas en vivo
               </p>
 
-              <div className="mx-auto mt-7 inline-flex rounded-3xl border-2 border-blue-100 bg-white p-4 shadow-card">
+              <div className="mx-auto mt-6 inline-flex rounded-3xl border border-slate-200 bg-white p-4 shadow-card">
                 <QRCodeSVG
                   ref={modalSvgRef}
                   value={playUrl}
-                  size={320}
+                  size={300}
                   level="M"
                   includeMargin={true}
                   fgColor="#022C70"
                   bgColor="#FFFFFF"
-                  className="h-64 w-64 sm:h-80 sm:w-80"
+                  className="h-56 w-56 sm:h-72 sm:w-72"
                 />
               </div>
 
-              <div className="mt-6 flex flex-col items-center gap-3">
+              {onToggleProjectorQr && (
+                <div className="mx-auto mt-5 flex max-w-md items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-[#F8FAFC] px-4 py-3 text-left">
+                  <div>
+                    <p className="font-display text-sm font-bold text-slate-900">
+                      Visible en Proyector
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {qrVisibleInProjector
+                        ? "El QR se muestra en la pantalla gigante"
+                        : "Oculto en pantalla gigante (muestra jugadores activos)"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={qrVisibleInProjector}
+                    disabled={togglingProjectorQr}
+                    onClick={onToggleProjectorQr}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                      qrVisibleInProjector ? "bg-emerald-500" : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                        qrVisibleInProjector ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-col items-center gap-3">
                 {editingUrl ? (
                   <div className="flex w-full max-w-md items-center gap-2">
                     <input

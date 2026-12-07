@@ -234,6 +234,10 @@ export function PlayerBoard({
 
   const winModeLabel =
     winMode === "THREE_IN_A_ROW" ? "Modo: 3 en línea" : "Modo: Cartón lleno";
+  const contextualGuideText =
+    calledCards.length === 0
+      ? "Mira la pantalla principal · El animador iniciará pronto"
+      : `Regla activa: ${winMode === "THREE_IN_A_ROW" ? "3 en línea" : "Cartón lleno"} · Toca tus piezas conforme salgan`;
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F8FAFC] select-none">
@@ -335,8 +339,8 @@ export function PlayerBoard({
 
       {/* Main Content: Discreet Top Notice + Clean 3x3 Board */}
       <main className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-4">
-        {/* Discreet Floating Pill: New Round Shuffling OR Uncalled Piece Notice */}
-        <div className="pointer-events-none mb-2 flex h-7 items-center justify-center">
+        {/* Discreet 1-Line Contextual Guide / Shuffling / Uncalled Notice Pill */}
+        <div className="pointer-events-none mb-2 flex min-h-7 items-center justify-center">
           <AnimatePresence mode="wait">
             {isShufflingNewRound ? (
               <motion.div
@@ -366,7 +370,19 @@ export function PlayerBoard({
                 <span className="h-1.5 w-1.5 rounded-full bg-[#D9232E]" />
                 {notCalledNotice}
               </motion.div>
-            ) : null}
+            ) : (
+              <motion.div
+                key={`guide-${calledCards.length === 0 ? "wait" : winMode}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-sm"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#1D4ED8]" />
+                <span className="truncate">{contextualGuideText}</span>
+              </motion.div>
+            )}
           </AnimatePresence>
         </div>
 
@@ -680,16 +696,29 @@ export function PlayerBoard({
             disabled={
               !readiness.isReady || Boolean(activePendingClaim) || isSubmittingClaim
             }
-            animate={{
-              scale: readiness.isReady && !activePendingClaim ? 1 : 0.995,
-            }}
-            transition={{ duration: 0.25, ease: "easeOut" }}
+            animate={
+              readiness.isReady && !activePendingClaim && !isSubmittingClaim
+                ? {
+                    scale: [1, 1.028, 1],
+                    boxShadow: [
+                      "0 8px 24px rgba(200,16,46,0.34)",
+                      "0 0 0 8px rgba(212,175,55,0.32)",
+                      "0 8px 24px rgba(200,16,46,0.34)",
+                    ],
+                  }
+                : { scale: 0.995 }
+            }
+            transition={
+              readiness.isReady && !activePendingClaim && !isSubmittingClaim
+                ? { duration: 1.4, repeat: Infinity, ease: "easeInOut" }
+                : { duration: 0.25, ease: "easeOut" }
+            }
             className={cn(
-              "inline-flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-4 font-display text-[15px] font-bold tracking-[-0.01em] transition-all duration-300",
+              "inline-flex w-full items-center justify-center gap-2.5 rounded-2xl px-6 py-4 font-display text-[15px] font-extrabold tracking-[0.01em] transition-colors duration-300",
               activePendingClaim || isSubmittingClaim
                 ? "cursor-wait bg-[#022C70] text-white"
                 : readiness.isReady
-                  ? "bg-[#C8102E] text-white shadow-card ring-1 ring-[#D4AF37]/45 hover:bg-[#A50D26] active:scale-[0.985]"
+                  ? "bg-[#C8102E] text-white ring-2 ring-[#D4AF37]/70 hover:bg-[#A50D26] active:scale-[0.98]"
                   : "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400"
             )}
           >
@@ -702,11 +731,11 @@ export function PlayerBoard({
               <>
                 <motion.span
                   aria-hidden="true"
-                  animate={{ rotate: [0, -12, 12, -8, 8, 0] }}
+                  animate={{ rotate: [0, -14, 14, -10, 10, 0] }}
                   transition={{
-                    duration: 1.2,
+                    duration: 1.1,
                     repeat: Infinity,
-                    repeatDelay: 1.4,
+                    repeatDelay: 0.9,
                     ease: "easeInOut",
                   }}
                   style={{ transformOrigin: "top center" }}
@@ -722,7 +751,7 @@ export function PlayerBoard({
                     className="h-6 w-6 object-contain drop-shadow-sm"
                   />
                 </motion.span>
-                <span>Cantar Lotería</span>
+                <span>¡CANTAR LOTERÍA!</span>
               </>
             ) : (
               "Cantar Lotería"

@@ -1,48 +1,43 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Image from "next/image";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BarChart3,
   Bell,
   Check,
   ExternalLink,
-  Eye,
-  EyeOff,
   Gift,
-  Grid3X3,
   HelpCircle,
   LayoutGrid,
   Loader2,
   Lock,
   LogOut,
-  Maximize2,
   Mic,
   MicOff,
-  Minus,
-  Monitor,
+  MoreHorizontal,
   Pencil,
   PlayCircle,
   PlusCircle,
+  QrCode,
   RotateCcw,
-  Trophy,
-  Users,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
-import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { AuditModal } from "@/components/admin/AuditModal";
 import { CatalogManager } from "@/components/admin/CatalogManager";
 import { HardResetEventModal } from "@/components/admin/HardResetEventModal";
 import { HistoryAndMasterBoard } from "@/components/admin/HistoryAndMasterBoard";
+import { LiveSidebarMonitor } from "@/components/admin/LiveSidebarMonitor";
 import { LoteriaAlertBanner } from "@/components/admin/LoteriaAlertBanner";
 import { PartyModulesAdminPanel } from "@/components/admin/PartyModulesAdminPanel";
-import { PlayersMonitor } from "@/components/admin/PlayersMonitor";
-import { QrAccessCard, QrAccessModal } from "@/components/admin/QrAccessModal";
-import { ResetGameModal, type ResetRoundMode } from "@/components/admin/ResetGameModal";
+import { QrAccessModal } from "@/components/admin/QrAccessModal";
+import {
+  ResetGameModal,
+  type ResetRoundMode,
+} from "@/components/admin/ResetGameModal";
 import { RouletteCaller } from "@/components/admin/RouletteCaller";
-import { WinnersHistoryPanel } from "@/components/admin/WinnersHistoryPanel";
 import { useGamePolling } from "@/hooks/useRoomState";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { buildCardMap } from "@/lib/gameLogic";
@@ -63,8 +58,6 @@ import type {
   WinMode,
   WinnerPlace,
 } from "@/types/game";
-
-type AdminTab = "live" | "players" | "winners" | "assets";
 
 const DEFAULT_GAME_ID = "tritech-2026";
 const ADMIN_PIN_SESSION_KEY = "tritech_control_admin_pin_v2";
@@ -94,14 +87,17 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const [pinVerifying, setPinVerifying] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<AdminTab>("live");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isHardResetModalOpen, setIsHardResetModalOpen] = useState(false);
+  const [isMasterBoardModalOpen, setIsMasterBoardModalOpen] = useState(false);
+  const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isEditingRound, setIsEditingRound] = useState(false);
   const [draftRoundNumber, setDraftRoundNumber] = useState("1");
+
   const [customPlayUrl, setCustomPlayUrl] = useState<string | null>(null);
   const [originUrl, setOriginUrl] = useState(
     process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") || ""
@@ -111,9 +107,12 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
   const [isSpinning, setIsSpinning] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
-  const [spinPreviewCardId, setSpinPreviewCardId] = useState<string | null>(null);
+  const [spinPreviewCardId, setSpinPreviewCardId] = useState<string | null>(
+    null
+  );
   const spinTimersRef = useRef<number[]>([]);
   const isSpinningRef = useRef(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [auditedPlayerId, setAuditedPlayerId] = useState<string | null>(null);
   const seenPendingClaimKeysRef = useRef<Set<string>>(new Set());
@@ -122,7 +121,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
       try {
-        const savedGameId = window.localStorage.getItem(ADMIN_GAME_ID_STORAGE_KEY);
+        const savedGameId = window.localStorage.getItem(
+          ADMIN_GAME_ID_STORAGE_KEY
+        );
         if (savedGameId) {
           setGameId(savedGameId);
           setDraftGameId(savedGameId);
@@ -147,6 +148,32 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       stopSpeech();
     };
   }, []);
+
+  // Close top-right menu dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setIsMenuOpen(false);
+        setIsEditingRound(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMenuOpen(false);
+        setIsEditingRound(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isMenuOpen]);
 
   const {
     data: gameState,
@@ -209,7 +236,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     () => gameState?.historicalWinners ?? [],
     [gameState]
   );
-
   const winnersList = useMemo(
     () =>
       meta
@@ -245,9 +271,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         winMode,
         keepPlayers: false,
       });
-      if (res.state) {
-        replaceData(res.state);
-      }
+      if (res.state) replaceData(res.state);
       setGameId(targetId);
       setDraftGameId(targetId);
       setCustomPlayUrl(null);
@@ -264,9 +288,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   };
 
   const handleSpin = useCallback(() => {
-    if (!meta || isSpinningRef.current || meta.remainingCount === 0) {
-      return;
-    }
+    if (!meta || isSpinningRef.current || meta.remainingCount === 0) return;
 
     isSpinningRef.current = true;
     setIsSpinning(true);
@@ -300,25 +322,20 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     const revealTimer = window.setTimeout(async () => {
       setIsDrawing(true);
       try {
-        const res = await callAdminApi({
-          action: "DRAW_CARD",
-          gameId,
-        });
-        if (res.state) {
-          replaceData(res.state);
-        }
+        const res = await callAdminApi({ action: "DRAW_CARD", gameId });
+        if (res.state) replaceData(res.state);
         playCardReveal(soundEnabled);
         if (res.drawnCardId) {
           const drawnCard = cardMap.get(res.drawnCardId);
           if (drawnCard) {
-            speakCardAnnouncement(drawnCard.nombre, {
-              enabled: voiceEnabled,
-            });
+            speakCardAnnouncement(drawnCard.nombre, { enabled: voiceEnabled });
           }
         }
       } catch (err) {
         setActionError(
-          err instanceof Error ? err.message : "Error al sacar la siguiente carta."
+          err instanceof Error
+            ? err.message
+            : "Error al sacar la siguiente carta."
         );
       } finally {
         setSpinPreviewCardId(null);
@@ -346,16 +363,30 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         : originUrl ||
           process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") ||
           "";
-    const projectorUrl = `${base}/proyector?game=${encodeURIComponent(gameId)}`;
-    window.open(projectorUrl, "_blank", "noopener,noreferrer");
+    window.open(
+      `${base}/proyector?game=${encodeURIComponent(gameId)}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
   }, [gameId, originUrl]);
 
+  // Spacebar shortcut strictly when Lotería is active & no modal/menu is open
   useEffect(() => {
     if (!adminPin || !meta) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== "Space" && e.key !== " ") return;
-      if (tab !== "live" || meta.activeModule !== "LOTERIA") return;
-      if (isQrModalOpen || isResetModalOpen || isHardResetModalOpen || auditedPlayerId) return;
+      if (meta.activeModule !== "LOTERIA") return;
+      if (
+        isQrModalOpen ||
+        isResetModalOpen ||
+        isHardResetModalOpen ||
+        isMasterBoardModalOpen ||
+        isCatalogModalOpen ||
+        isMenuOpen ||
+        auditedPlayerId
+      ) {
+        return;
+      }
 
       const target = e.target as HTMLElement | null;
       if (
@@ -377,10 +408,12 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   }, [
     adminPin,
     meta,
-    tab,
     isQrModalOpen,
     isResetModalOpen,
     isHardResetModalOpen,
+    isMasterBoardModalOpen,
+    isCatalogModalOpen,
+    isMenuOpen,
     auditedPlayerId,
     handleSpin,
   ]);
@@ -467,10 +500,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const handleClearAllWinners = async () => {
     setActionError(null);
     try {
-      const res = await callAdminApi({
-        action: "CLEAR_ALL_WINNERS",
-        gameId,
-      });
+      const res = await callAdminApi({ action: "CLEAR_ALL_WINNERS", gameId });
       if (res.state) replaceData(res.state);
     } catch (err) {
       setActionError(
@@ -489,9 +519,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         gameId,
         playerId: player.playerId,
       });
-      if (auditedPlayerId === player.playerId) {
-        setAuditedPlayerId(null);
-      }
+      if (auditedPlayerId === player.playerId) setAuditedPlayerId(null);
       if (res.state) replaceData(res.state);
     } catch (err) {
       setActionError(
@@ -561,6 +589,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       });
       if (res.state) replaceData(res.state);
       setIsEditingRound(false);
+      setIsMenuOpen(false);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -597,10 +626,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
         activeModule: nextModule,
       });
       if (res.state) replaceData(res.state);
-      setTab("live");
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "No se pudo cambiar de juego."
+        err instanceof Error ? err.message : "No se pudo cambiar de dinámica."
       );
     } finally {
       setActionBusy(false);
@@ -624,18 +652,18 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     }
   };
 
-  const handleRescanAssets = async (newDeck: LoteriaCard[]) => {
-    setDeck(newDeck);
-  };
-
   const handleSwitchGameId = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = draftGameId.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
+    const clean = draftGameId
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .slice(0, 40);
     if (!clean) return;
     setCustomPlayUrl(null);
     setGameId(clean);
     setDraftGameId(clean);
     seenPendingClaimKeysRef.current.clear();
+    setIsMenuOpen(false);
     try {
       window.localStorage.setItem(ADMIN_GAME_ID_STORAGE_KEY, clean);
     } catch {}
@@ -663,6 +691,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   const handleLockPanel = () => {
     setAdminPin(null);
     setPinInput("");
+    setIsMenuOpen(false);
     try {
       window.sessionStorage.removeItem(ADMIN_PIN_SESSION_KEY);
     } catch {}
@@ -690,11 +719,11 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   if (!adminPin) {
     return (
       <main className="flex min-h-dvh flex-col bg-[#F8FAFC]">
-        <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
+        <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
         <div className="flex flex-1 items-center justify-center p-4">
           <form
             onSubmit={handleUnlock}
-            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-8 shadow-card"
+            className="w-full max-w-sm rounded-3xl border border-slate-200/80 bg-white p-8 shadow-card"
           >
             <div className="flex items-center justify-between">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -709,10 +738,10 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             </div>
 
             <h1 className="mt-6 font-display text-xl font-bold tracking-[-0.02em] text-slate-900">
-              Control de Partida
+              Live Show Studio
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Ingresa el PIN de acceso para operar el evento.
+              Ingresa el PIN de acceso para dirigir el evento en vivo.
             </p>
 
             <input
@@ -728,7 +757,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               className="mt-5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-base text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
             />
             {pinError && (
-              <p className="mt-2 text-xs font-semibold text-[#D9232E]">{pinError}</p>
+              <p className="mt-2 text-xs font-semibold text-[#C8102E]">
+                {pinError}
+              </p>
             )}
 
             <button
@@ -742,7 +773,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                   Validando...
                 </>
               ) : (
-                "Entrar"
+                "Entrar al Estudio"
               )}
             </button>
           </form>
@@ -752,235 +783,388 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   }
 
   return (
-    <div className="min-h-dvh bg-[#F8FAFC] pb-14">
-      <div className="h-[3px] w-full bg-gradient-to-r from-[#022C70] via-[#1D4ED8] to-[#D9232E]" />
-
-      {/* Minimalist Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={initialAssets.brand.officialLogo}
-                alt="Grupo Tritech"
-                className="h-7 w-auto object-contain"
+    <div className="min-h-dvh bg-[#F8FAFC] pb-12">
+      {/* A. Single Clean Studio Top Bar (h-16, 1 row) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          {/* Left: Official Logo + Live Room Status */}
+          <div className="flex min-w-0 items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={initialAssets.brand.officialLogo}
+              alt="Grupo Tritech"
+              className="h-7 w-auto shrink-0 object-contain"
+            />
+            <div className="hidden h-5 w-px bg-slate-200 sm:block" />
+            <div className="hidden items-center gap-2 rounded-full border border-slate-200/80 bg-[#F8FAFC] px-3 py-1 text-xs font-semibold sm:inline-flex">
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full",
+                  connectionStatus === "connected"
+                    ? "bg-emerald-500"
+                    : connectionStatus === "offline"
+                      ? "bg-[#C8102E]"
+                      : "bg-amber-400 animate-pulse"
+                )}
               />
-              <div className="hidden h-5 w-px bg-slate-200 sm:block" />
-              <Image
-                src={initialAssets.brand.anniversarySeal}
-                alt="50+ años"
-                width={28}
-                height={28}
-                className="hidden h-7 w-7 object-contain sm:block"
-              />
-            </div>
-            <div className="hidden xl:flex items-center gap-2">
-              <ConnectionBadge
-                status={connectionStatus}
-                storageMode={gameState?.storageMode}
-              />
+              <span className="text-slate-700">
+                {connectionStatus === "connected" ? "En vivo" : "Conectando"}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-display font-bold tabular-nums text-[#022C70]">
+                {playersList.length}{" "}
+                <span className="hidden xl:inline font-sans font-medium text-slate-500">
+                  {playersList.length === 1 ? "conectado" : "conectados"}
+                </span>
+              </span>
             </div>
           </div>
 
-          <nav className="inline-flex rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setTab("live")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition",
-                tab === "live"
-                  ? "bg-white text-[#022C70] shadow-sm"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
+          {/* Center: Clean Segmented Control for Active Live Module */}
+          {meta && (
+            <nav
+              aria-label="Dinámica activa"
+              className="flex max-w-[52vw] items-center overflow-x-auto rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-1 sm:max-w-none"
             >
-              <PlayCircle className="h-3.5 w-3.5" />
-              Tómbola
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("players")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition",
-                tab === "players"
-                  ? "bg-white text-[#022C70] shadow-sm"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
-            >
-              <Users className="h-3.5 w-3.5" />
-              Jugadores
-              <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-700">
-                {playersList.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("winners")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition",
-                tab === "winners"
-                  ? "bg-white text-[#022C70] shadow-sm"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
-            >
-              <Trophy className="h-3.5 w-3.5" />
-              Ganadores
-              <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-700">
-                {historicalWinners.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("assets")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition",
-                tab === "assets"
-                  ? "bg-white text-[#022C70] shadow-sm"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Mazo ({deck.length})
-            </button>
-          </nav>
+              {(
+                [
+                  { id: "LOTERIA", label: "Lotería", icon: PlayCircle },
+                  { id: "TRIVIA", label: "Trivia", icon: HelpCircle },
+                  { id: "BUZZER", label: "Timbre", icon: Bell },
+                  { id: "POLL", label: "Encuesta", icon: BarChart3 },
+                  { id: "RAFFLE", label: "Rifa", icon: Gift },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const isActive = meta.activeModule === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleSelectActiveModule(id)}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold transition",
+                      isActive
+                        ? "bg-white text-[#022C70] shadow-sm"
+                        : "text-slate-500 hover:text-slate-900"
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        isActive ? "text-[#1D4ED8]" : "text-slate-400"
+                      )}
+                    />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
-          <div className="flex items-center gap-2">
-            <div className="xl:hidden">
-              <ConnectionBadge
-                status={connectionStatus}
-                storageMode={gameState?.storageMode}
-                compact
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceEnabled((prev) => {
-                  const next = !prev;
-                  if (!next) stopSpeech();
-                  return next;
-                });
-              }}
-              title={voiceEnabled ? "Silenciar voz" : "Activar voz"}
-              className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition",
-                voiceEnabled
-                  ? "border-blue-200 bg-blue-50 text-[#1D4ED8]"
-                  : "border-slate-200 bg-white text-slate-400 hover:text-slate-700"
-              )}
-            >
-              {voiceEnabled ? (
-                <Mic className="h-3.5 w-3.5" />
-              ) : (
-                <MicOff className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden md:inline">Voz</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((prev) => !prev)}
-              title={soundEnabled ? "Silenciar efectos" : "Activar efectos"}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
-            >
-              {soundEnabled ? (
-                <Volume2 className="h-4 w-4" />
-              ) : (
-                <VolumeX className="h-4 w-4 text-slate-400" />
-              )}
-            </button>
-
+          {/* Right: Strictly 3 Essential Studio Actions */}
+          <div className="flex shrink-0 items-center gap-2">
             {meta && (
               <>
                 <button
                   type="button"
-                  disabled={actionBusy}
-                  onClick={handleToggleProjectorQr}
-                  title={
-                    meta.qrVisible
-                      ? "Ocultar QR en el Proyector (bloquea nuevos escaneos)"
-                      : "Mostrar QR en el Proyector"
-                  }
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-50",
-                    meta.qrVisible
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                      : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                  )}
+                  onClick={() => setIsQrModalOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
                 >
-                  {meta.qrVisible ? (
-                    <>
-                      <EyeOff className="h-3.5 w-3.5" />
-                      <span className="hidden md:inline">Ocultar QR en Proyector</span>
-                      <span className="md:hidden">Ocultar QR</span>
-                    </>
-                  ) : (
-                    <>
-                      <Eye className="h-3.5 w-3.5" />
-                      <span className="hidden md:inline">Mostrar QR en Proyector</span>
-                      <span className="md:hidden">Mostrar QR</span>
-                    </>
-                  )}
+                  <QrCode className="h-3.5 w-3.5 text-[#022C70]" />
+                  <span className="hidden md:inline">QR de Acceso</span>
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      meta.qrVisible ? "bg-emerald-500" : "bg-slate-300"
+                    )}
+                    title={
+                      meta.qrVisible
+                        ? "QR visible en proyector"
+                        : "QR oculto en proyector"
+                    }
+                  />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenProjector}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8]"
                 >
-                  <Monitor className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Abrir Pantalla Proyector</span>
-                  <span className="sm:hidden">Proyector</span>
-                  <ExternalLink className="h-3 w-3 opacity-75" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsQrModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  <span className="hidden lg:inline">QR</span>
+                  <span>Proyector</span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-80" />
                 </button>
               </>
             )}
 
-            <button
-              type="button"
-              onClick={handleLockPanel}
-              title="Bloquear consola"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            {/* Studio Menu Dropdown */}
+            <div ref={menuContainerRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setIsMenuOpen((prev) => !prev)}
+                aria-expanded={isMenuOpen}
+                aria-label="Menú de configuración"
+                className={cn(
+                  "flex h-9 w-9 items-center justify-center rounded-xl border bg-white text-slate-600 transition hover:border-slate-300 hover:text-slate-900",
+                  isMenuOpen
+                    ? "border-[#1D4ED8] text-[#1D4ED8]"
+                    : "border-slate-200"
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+
+              <AnimatePresence>
+                {isMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl"
+                  >
+                    <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      Audio y Proyección
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoiceEnabled((prev) => {
+                          const next = !prev;
+                          if (!next) stopSpeech();
+                          return next;
+                        });
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {voiceEnabled ? (
+                          <Mic className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        ) : (
+                          <MicOff className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        Voz del locutor
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
+                          voiceEnabled
+                            ? "bg-blue-50 text-[#1D4ED8]"
+                            : "bg-slate-100 text-slate-500"
+                        )}
+                      >
+                        {voiceEnabled ? "ON" : "OFF"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSoundEnabled((prev) => !prev)}
+                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {soundEnabled ? (
+                          <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        ) : (
+                          <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        Efectos de sonido
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
+                          soundEnabled
+                            ? "bg-blue-50 text-[#1D4ED8]"
+                            : "bg-slate-100 text-slate-500"
+                        )}
+                      >
+                        {soundEnabled ? "ON" : "OFF"}
+                      </span>
+                    </button>
+
+                    {meta && (
+                      <>
+                        <div className="my-1.5 h-px bg-slate-100" />
+                        <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                          Sala y Lotería
+                        </p>
+
+                        {/* Edit Round Number Inline */}
+                        {isEditingRound ? (
+                          <form
+                            onSubmit={handleSaveRoundNumber}
+                            className="flex items-center gap-1.5 rounded-xl bg-[#F8FAFC] px-2.5 py-2"
+                          >
+                            <span className="text-xs font-semibold text-slate-600">
+                              Ronda
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={999}
+                              value={draftRoundNumber}
+                              onChange={(e) =>
+                                setDraftRoundNumber(e.target.value)
+                              }
+                              autoFocus
+                              className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center font-mono text-xs font-bold tabular-nums text-slate-900"
+                            />
+                            <button
+                              type="submit"
+                              disabled={actionBusy}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#022C70] text-white"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingRound(false)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftRoundNumber(String(meta.roundNumber));
+                              setIsEditingRound(true);
+                            }}
+                            className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Pencil className="h-3.5 w-3.5 text-slate-400" />
+                              Editar # de Ronda
+                            </span>
+                            <span className="font-mono text-[11px] font-bold tabular-nums text-[#022C70]">
+                              Ronda {meta.roundNumber}
+                            </span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            setIsMasterBoardModalOpen(true);
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <LayoutGrid className="h-3.5 w-3.5 text-slate-400" />
+                            Ver Tablero Maestro ({meta.calledCards.length}/
+                            {meta.totalDeckCount})
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            setIsCatalogModalOpen(true);
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <LayoutGrid className="h-3.5 w-3.5 text-slate-400" />
+                            Catálogo de Piezas ({deck.length})
+                          </span>
+                        </button>
+
+                        {/* Compact Room Code Switcher */}
+                        <form
+                          onSubmit={handleSwitchGameId}
+                          className="mt-1 flex items-center gap-1.5 rounded-xl bg-[#F8FAFC] px-2.5 py-2"
+                        >
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Sala:
+                          </span>
+                          <input
+                            type="text"
+                            value={draftGameId}
+                            onChange={(e) => setDraftGameId(e.target.value)}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-800 focus:border-[#1D4ED8] focus:outline-none"
+                          />
+                          {draftGameId.trim() !== gameId && (
+                            <button
+                              type="submit"
+                              className="rounded-lg bg-[#022C70] px-2 py-1 text-[11px] font-bold text-white"
+                            >
+                              Ir
+                            </button>
+                          )}
+                        </form>
+
+                        <div className="my-1.5 h-px bg-slate-100" />
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            setIsHardResetModalOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-[#C8102E] transition hover:bg-red-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Restablecer Evento a Ronda 1
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleLockPanel}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Bloquear consola (PIN)
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
+      {/* B. Clean 2-Column Live Studio Canvas (70% Focus Stage / 30% Live Monitor) */}
+      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
         {(actionError || pollError) && (
-          <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-[#D9232E]">
-            {actionError || pollError}
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-[#C8102E]">
+            <span>{actionError || pollError}</span>
+            {actionError && (
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                className="rounded-lg p-1 hover:bg-red-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
 
         {loading && !gameState ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-3xl border border-slate-200 bg-white py-20 shadow-soft">
+          <div className="flex flex-col items-center justify-center gap-3 rounded-3xl border border-slate-200/80 bg-white py-24 shadow-soft">
             <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8]" />
-            <p className="text-sm text-slate-500">Cargando partida...</p>
+            <p className="text-sm text-slate-500">Conectando estudio...</p>
           </div>
         ) : !meta ? (
-          <section className="mx-auto max-w-xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-card">
+          <section className="mx-auto max-w-xl rounded-3xl border border-slate-200/80 bg-white p-8 text-center shadow-card">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-[#022C70]">
               <PlusCircle className="h-7 w-7" />
             </div>
             <h2 className="mt-4 font-display text-xl font-bold tracking-[-0.02em] text-slate-900">
-              Iniciar nueva partida
+              Iniciar sala del evento
             </h2>
             <p className="mt-1.5 text-sm text-slate-500">
-              Crea la partida <span className="font-mono font-semibold text-slate-800">{gameId}</span>{" "}
-              para generar el QR del evento.
+              Crea la sala{" "}
+              <span className="font-mono font-semibold text-slate-800">
+                {gameId}
+              </span>{" "}
+              para habilitar Lotería, Trivia, Timbre, Encuesta y Rifa.
             </p>
 
             <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-center">
@@ -1010,7 +1194,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     "THREE_IN_A_ROW"
                   )
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3 font-display text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60"
               >
                 {actionBusy && <Loader2 className="h-4 w-4 animate-spin" />}
                 Crear · Modo 3 en línea
@@ -1024,7 +1208,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     "FULL_CARD"
                   )
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 font-display text-sm font-bold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
               >
                 Crear · Cartón lleno
               </button>
@@ -1032,49 +1216,6 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
           </section>
         ) : (
           <>
-            {/* Live Multi-Game Module Selector Segmented Control */}
-            <section className="mb-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-soft lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                  Juego en Vivo
-                </span>
-                <span className="hidden rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] sm:inline-flex">
-                  Misma sesión · {playersList.length} conectados
-                </span>
-              </div>
-
-              <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 text-xs font-semibold">
-                {(
-                  [
-                    { id: "LOTERIA", label: "Lotería", icon: PlayCircle },
-                    { id: "TRIVIA", label: "Trivia", icon: HelpCircle },
-                    { id: "BUZZER", label: "Timbre", icon: Bell },
-                    { id: "POLL", label: "Encuesta", icon: BarChart3 },
-                    { id: "RAFFLE", label: "Rifa", icon: Gift },
-                  ] as const
-                ).map(({ id, label, icon: Icon }) => {
-                  const isActive = meta.activeModule === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      disabled={actionBusy}
-                      onClick={() => handleSelectActiveModule(id)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display font-bold transition",
-                        isActive
-                          ? "bg-[#022C70] text-white shadow-sm"
-                          : "text-slate-600 hover:text-slate-900"
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
             {meta.activeModule === "LOTERIA" && (
               <LoteriaAlertBanner
                 pendingClaims={pendingClaims}
@@ -1086,139 +1227,34 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               />
             )}
 
-            {/* Compact Rule Selector + Round & Game Switcher */}
-            <section className="mb-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-soft md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-semibold text-slate-500">
-                  Regla de victoria
-                </span>
-                <div className="inline-flex rounded-xl border border-slate-200 bg-[#F8FAFC] p-1">
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => handleChangeWinMode("THREE_IN_A_ROW")}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-                      meta.winMode === "THREE_IN_A_ROW"
-                        ? "bg-[#1D4ED8] text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
+            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+              {/* LEFT 70% (8 cols): Active Dynamic Focus Stage */}
+              <div className="lg:col-span-8">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={meta.activeModule}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18 }}
                   >
-                    <Minus className="h-3.5 w-3.5 rotate-[-45deg] stroke-[2.5]" />
-                    3 en línea
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => handleChangeWinMode("FULL_CARD")}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition",
-                      meta.winMode === "FULL_CARD"
-                        ? "bg-[#022C70] text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900"
-                    )}
-                  >
-                    <Grid3X3 className="h-3.5 w-3.5" />
-                    Cartón lleno
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {isEditingRound ? (
-                  <form
-                    onSubmit={handleSaveRoundNumber}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[#1D4ED8]/40 bg-blue-50/40 px-2 py-1"
-                  >
-                    <span className="text-[11px] font-semibold text-slate-600">
-                      Ronda
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={999}
-                      value={draftRoundNumber}
-                      onChange={(e) => setDraftRoundNumber(e.target.value)}
-                      autoFocus
-                      className="w-14 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-center font-mono text-xs font-bold tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={actionBusy}
-                      title="Guardar número de ronda"
-                      className="flex h-6 w-6 items-center justify-center rounded-md bg-[#022C70] text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingRound(false)}
-                      title="Cancelar"
-                      className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:text-slate-900"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftRoundNumber(String(meta.roundNumber));
-                      setIsEditingRound(true);
-                    }}
-                    title="Editar número de ronda manualmente"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-slate-700 transition hover:border-[#1D4ED8] hover:text-[#022C70]"
-                  >
-                    Ronda {meta.roundNumber}
-                    <Pencil className="h-3 w-3 text-slate-400" />
-                  </button>
-                )}
-
-                <form onSubmit={handleSwitchGameId} className="flex items-center gap-1.5">
-                  <input
-                    id="admin-game-id"
-                    type="text"
-                    value={draftGameId}
-                    onChange={(e) => setDraftGameId(e.target.value)}
-                    className="w-28 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#1D4ED8] focus:bg-white focus:outline-none sm:w-32"
-                  />
-                  {draftGameId.trim() !== gameId && (
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-[#022C70] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
-                    >
-                      Ir
-                    </button>
-                  )}
-                </form>
-
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => setIsHardResetModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-1.5 text-xs font-semibold text-[#C8102E] transition hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Restablecer Evento (Ronda 1)
-                </button>
-              </div>
-            </section>
-
-            {tab === "live" && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <div className="lg:col-span-8">
                     {meta.activeModule === "LOTERIA" ? (
                       <RouletteCaller
                         brand={initialAssets.brand}
+                        deck={deck}
+                        calledCards={meta.calledCards}
+                        currentCardId={meta.currentCardId}
                         displayedCard={displayedCard}
                         isSpinning={isSpinning}
                         isDrawing={isDrawing}
                         roundNumber={meta.roundNumber}
+                        winMode={meta.winMode}
+                        actionBusy={actionBusy}
                         calledCount={meta.calledCards.length}
                         totalCount={meta.totalDeckCount}
                         remainingCount={meta.remainingCount}
                         winners={winnersList}
+                        onChangeWinMode={handleChangeWinMode}
                         onSpin={handleSpin}
                         onRepeatAnnouncement={
                           displayedCard
@@ -1239,66 +1275,30 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                         onAdminAction={handleModuleAdminAction}
                       />
                     )}
-                  </div>
-
-                  <aside className="space-y-6 lg:col-span-4">
-                    <QrAccessCard
-                      playUrl={playUrl}
-                      gameId={gameId}
-                      onOpenModal={() => setIsQrModalOpen(true)}
-                    />
-
-                    <PlayersMonitor
-                      players={playersList}
-                      winners={winnersList}
-                      winMode={meta.winMode}
-                      compact
-                      onViewAll={() => setTab("players")}
-                      onInspectPlayer={(player) =>
-                        setAuditedPlayerId(player.playerId)
-                      }
-                      onRemovePlayer={handleRemovePlayer}
-                    />
-                  </aside>
-                </div>
-
-                {meta.activeModule === "LOTERIA" && (
-                  <HistoryAndMasterBoard
-                    deck={deck}
-                    calledCards={meta.calledCards}
-                    currentCardId={meta.currentCardId}
-                  />
-                )}
+                  </motion.div>
+                </AnimatePresence>
               </div>
-            )}
 
-            {tab === "players" && (
-              <PlayersMonitor
-                players={playersList}
-                winners={winnersList}
-                winMode={meta.winMode}
-                onInspectPlayer={(player) => setAuditedPlayerId(player.playerId)}
-                onRemovePlayer={handleRemovePlayer}
-              />
-            )}
+              {/* RIGHT 30% (4 cols): Live Monitor with 2 Clean Tabs (Conectados / Ganadores) */}
+              <div className="lg:col-span-4">
+                <LiveSidebarMonitor
+                  activeModule={meta.activeModule}
+                  players={playersList}
+                  roundWinners={winnersList}
+                  historicalWinners={historicalWinners}
+                  winMode={meta.winMode}
+                  onInspectPlayer={(player) =>
+                    setAuditedPlayerId(player.playerId)
+                  }
+                  onRemovePlayer={handleRemovePlayer}
+                  onTogglePrizeDelivered={handleTogglePrizeDelivered}
+                  onDeleteWinner={handleDeleteWinner}
+                  onClearAllWinners={handleClearAllWinners}
+                />
+              </div>
+            </div>
 
-            {tab === "winners" && (
-              <WinnersHistoryPanel
-                winners={historicalWinners}
-                onTogglePrizeDelivered={handleTogglePrizeDelivered}
-                onDeleteWinner={handleDeleteWinner}
-                onClearAllWinners={handleClearAllWinners}
-              />
-            )}
-
-            {tab === "assets" && (
-              <CatalogManager
-                deck={deck}
-                brand={initialAssets.brand}
-                onRescanAndSync={handleRescanAssets}
-              />
-            )}
-
+            {/* Modals */}
             <QrAccessModal
               isOpen={isQrModalOpen}
               onClose={() => setIsQrModalOpen(false)}
@@ -1306,6 +1306,9 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               gameId={gameId}
               onPlayUrlChange={setCustomPlayUrl}
               playerCount={playersList.length}
+              qrVisibleInProjector={meta.qrVisible}
+              onToggleProjectorQr={handleToggleProjectorQr}
+              togglingProjectorQr={actionBusy}
             />
 
             <ResetGameModal
@@ -1336,6 +1339,85 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               historicalWinners={historicalWinners}
               onResolveClaim={handleResolveClaim}
             />
+
+            {/* Quick Modal for Master Board (24) when opened from top menu */}
+            <AnimatePresence>
+              {isMasterBoardModalOpen && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setIsMasterBoardModalOpen(false)}
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+                >
+                  <motion.div
+                    initial={{ scale: 0.96, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.96, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-h-[88dvh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-[#F8FAFC] p-4 shadow-2xl"
+                  >
+                    <div className="mb-3 flex items-center justify-between px-2">
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        Tablero Maestro ({meta.calledCards.length}/
+                        {meta.totalDeckCount})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setIsMasterBoardModalOpen(false)}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:text-slate-900"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <HistoryAndMasterBoard
+                      deck={deck}
+                      calledCards={meta.calledCards}
+                      currentCardId={meta.currentCardId}
+                    />
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Quick Modal for Catalog Manager when opened from top menu */}
+            <AnimatePresence>
+              {isCatalogModalOpen && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setIsCatalogModalOpen(false)}
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+                >
+                  <motion.div
+                    initial={{ scale: 0.96, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.96, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-h-[88dvh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-[#F8FAFC] p-4 shadow-2xl"
+                  >
+                    <div className="mb-3 flex items-center justify-between px-2">
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        Catálogo de Piezas ({deck.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setIsCatalogModalOpen(false)}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:text-slate-900"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <CatalogManager
+                      deck={deck}
+                      brand={initialAssets.brand}
+                      onRescanAndSync={async (newDeck) => setDeck(newDeck)}
+                    />
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </>
         )}
       </main>

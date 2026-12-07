@@ -161,10 +161,10 @@ export function ExpressRegistration({
                 </motion.div>
                 <div className="min-w-0">
                   <h1 className="font-display text-xl font-bold tracking-[-0.02em] text-slate-900 sm:text-2xl">
-                    Lotería Grupo Tritech
+                    Bienvenido al Evento
                   </h1>
                   <p className="mt-0.5 text-sm text-slate-500">
-                    Ingresa tus datos para recibir tu cartón 3×3.
+                    Regístrate en 5 segundos para jugar en vivo.
                   </p>
                 </div>
               </div>
@@ -212,23 +212,11 @@ export function ExpressRegistration({
                 htmlFor="player-department"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Área{" "}
-                <span className="font-normal text-slate-400">(opcional)</span>
+                Departamento{" "}
+                <span className="font-normal text-slate-400">(selecciona o escribe)</span>
               </label>
-              <input
-                id="player-department"
-                name="department"
-                type="text"
-                autoCapitalize="words"
-                enterKeyHint="done"
-                value={department}
-                onChange={(e) => onDepartmentChange(e.target.value)}
-                placeholder="Ej. Operaciones, IT, SYSO..."
-                disabled={isSubmitting}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-base text-slate-900 placeholder:text-slate-400 transition focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-              />
 
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
                 {QUICK_DEPARTMENTS.map((dept) => {
                   const selected =
                     department.trim().toLowerCase() === dept.toLowerCase();
@@ -238,10 +226,10 @@ export function ExpressRegistration({
                       type="button"
                       disabled={isSubmitting}
                       onClick={() => onDepartmentChange(dept)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition active:scale-[0.97] ${
                         selected
-                          ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
-                          : "border-slate-200 bg-[#F8FAFC] text-slate-600 hover:border-slate-300"
+                          ? "border-[#022C70] bg-[#022C70] text-white shadow-sm"
+                          : "border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-slate-300 hover:bg-white"
                       }`}
                     >
                       {dept}
@@ -249,20 +237,33 @@ export function ExpressRegistration({
                   );
                 })}
               </div>
+
+              <input
+                id="player-department"
+                name="department"
+                type="text"
+                autoCapitalize="words"
+                enterKeyHint="done"
+                value={department}
+                onChange={(e) => onDepartmentChange(e.target.value)}
+                placeholder="Otro departamento (opcional)..."
+                disabled={isSubmitting}
+                className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              />
             </div>
 
             <button
               type="submit"
               disabled={isSubmitting}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3.5 font-display text-base font-bold tracking-[-0.01em] text-white transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-400"
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#022C70] px-6 py-3.5 font-display text-base font-bold tracking-[-0.01em] text-white shadow-soft transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Generando cartón único...
+                  Ingresando al evento...
                 </>
               ) : (
-                "Generar mi Cartón 3×3"
+                "Unirme al Evento"
               )}
             </button>
 

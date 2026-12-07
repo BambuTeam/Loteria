@@ -37,6 +37,51 @@ interface PartyModulesAdminPanelProps {
 
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
 
+function GuidedStepBar({
+  steps,
+  activeStep,
+}: {
+  steps: [string, string, string];
+  activeStep: 1 | 2 | 3;
+}) {
+  return (
+    <div className="mb-5 grid grid-cols-3 gap-2 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-1.5">
+      {steps.map((label, idx) => {
+        const num = (idx + 1) as 1 | 2 | 3;
+        const isCurrent = num === activeStep;
+        const isDone = num < activeStep;
+        return (
+          <div
+            key={label}
+            className={cn(
+              "flex items-center justify-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition",
+              isCurrent
+                ? "bg-white text-[#022C70] shadow-sm ring-1 ring-[#1D4ED8]/20"
+                : isDone
+                  ? "text-emerald-700"
+                  : "text-slate-400"
+            )}
+          >
+            <span
+              className={cn(
+                "flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-display text-[11px] font-bold tabular-nums",
+                isCurrent
+                  ? "bg-[#1D4ED8] text-white"
+                  : isDone
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-200 text-slate-500"
+              )}
+            >
+              {isDone ? <Check className="h-3 w-3 stroke-[3]" /> : num}
+            </span>
+            <span className="truncate font-display">{label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function PartyModulesAdminPanel({
   activeModule,
   modules,
@@ -205,6 +250,16 @@ function TriviaAdminSection({
 
         {currentQ && (
           <div className="mt-5">
+            <GuidedStepBar
+              steps={["1. Preparar", "2. Lanzar en Vivo", "3. Revelar Resultado"]}
+              activeStep={
+                trivia.status === "IDLE"
+                  ? 1
+                  : trivia.status === "QUESTION"
+                    ? 2
+                    : 3
+              }
+            />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-600">
                 {currentQ.category || "General"}
@@ -601,7 +656,17 @@ function BuzzerAdminSection({
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-5">
+          <GuidedStepBar
+            steps={["1. Preparar", "2. Abrir Timbre", "3. Revelar y Puntuar"]}
+            activeStep={
+              buzzer.status === "LOCKED"
+                ? 1
+                : buzzer.status === "OPEN"
+                  ? 2
+                  : 3
+            }
+          />
           <label className="block text-xs font-semibold text-slate-700">
             Consigna o pregunta en pantalla (opcional)
           </label>
@@ -884,6 +949,16 @@ function PollAdminSection({
         </div>
 
         <form onSubmit={handleLaunchPoll} className="mt-5 space-y-4">
+          <GuidedStepBar
+            steps={["1. Preparar", "2. Lanzar en Vivo", "3. Cerrar y Ver"]}
+            activeStep={
+              poll.status === "OPEN"
+                ? 2
+                : totalVotes > 0
+                  ? 3
+                  : 1
+            }
+          />
           <div>
             <label className="block text-xs font-semibold text-slate-700">
               Pregunta de la encuesta
@@ -1046,6 +1121,16 @@ function RaffleAdminSection({
       </div>
 
       <div className="mt-5 space-y-4">
+        <GuidedStepBar
+          steps={["1. Preparar Premio", "2. Girar en Vivo", "3. Revelar Ganador"]}
+          activeStep={
+            raffle.status === "IDLE"
+              ? 1
+              : raffle.status === "SPINNING"
+                ? 2
+                : 3
+          }
+        />
         <div>
           <label className="block text-xs font-semibold text-slate-700">
             Nombre del premio a sortear

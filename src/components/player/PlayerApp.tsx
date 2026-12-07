@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { ExpressRegistration } from "@/components/player/ExpressRegistration";
 import { PartyModulePlayerView } from "@/components/player/PartyModulePlayerView";
@@ -139,50 +140,66 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     return <QrGateScreen brand={initialAssets.brand} reason="missing-code" />;
   }
 
-  // Player already owns a persisted session -> switch seamlessly between Lotería & live Party Modules
+  // Player already owns a persisted session -> switch smoothly between Lotería & live Party Modules
   if (session && session.gameId === activeGameId) {
     const meta = gameState?.exists ? gameState.metadata : null;
     const activeModule = meta?.activeModule ?? "LOTERIA";
 
-    if (meta && activeModule !== "LOTERIA") {
-      return (
-        <PartyModulePlayerView
-          brand={initialAssets.brand}
-          session={session}
-          activeModule={activeModule}
-          modules={meta.modules}
-          connectionStatus={connectionStatus}
-          storageMode={gameState?.storageMode ?? "dynamodb"}
-          onSyncState={replaceData}
-          onSendReaction={sendReaction}
-        />
-      );
-    }
-
     return (
-      <PlayerBoard
-        brand={initialAssets.brand}
-        session={session}
-        deck={initialAssets.elementos}
-        winMode={meta?.winMode ?? "THREE_IN_A_ROW"}
-        roundNumber={meta?.roundNumber ?? 1}
-        calledCards={meta?.calledCards ?? []}
-        currentCardId={meta?.currentCardId ?? null}
-        connectionStatus={connectionStatus}
-        storageMode={gameState?.storageMode ?? "dynamodb"}
-        hasPendingSync={hasPendingSync}
-        activePendingClaim={activePendingClaim}
-        latestRejectedClaim={latestRejectedClaim}
-        winnerEntry={winnerEntry}
-        isSubmittingClaim={isSubmittingClaim}
-        isShufflingNewRound={isShufflingNewRound}
-        shufflingRoundNumber={shufflingRoundNumber}
-        error={joinError}
-        onToggleMark={toggleMark}
-        onCallLoteria={callLoteria}
-        onSendReaction={sendReaction}
-        onDismissRejection={dismissRejection}
-      />
+      <AnimatePresence mode="wait">
+        {meta && activeModule !== "LOTERIA" ? (
+          <motion.div
+            key={`module-${activeModule}`}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2 }}
+          >
+            <PartyModulePlayerView
+              brand={initialAssets.brand}
+              session={session}
+              activeModule={activeModule}
+              modules={meta.modules}
+              connectionStatus={connectionStatus}
+              storageMode={gameState?.storageMode ?? "dynamodb"}
+              onSyncState={replaceData}
+              onSendReaction={sendReaction}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="module-LOTERIA"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2 }}
+          >
+            <PlayerBoard
+              brand={initialAssets.brand}
+              session={session}
+              deck={initialAssets.elementos}
+              winMode={meta?.winMode ?? "THREE_IN_A_ROW"}
+              roundNumber={meta?.roundNumber ?? 1}
+              calledCards={meta?.calledCards ?? []}
+              currentCardId={meta?.currentCardId ?? null}
+              connectionStatus={connectionStatus}
+              storageMode={gameState?.storageMode ?? "dynamodb"}
+              hasPendingSync={hasPendingSync}
+              activePendingClaim={activePendingClaim}
+              latestRejectedClaim={latestRejectedClaim}
+              winnerEntry={winnerEntry}
+              isSubmittingClaim={isSubmittingClaim}
+              isShufflingNewRound={isShufflingNewRound}
+              shufflingRoundNumber={shufflingRoundNumber}
+              error={joinError}
+              onToggleMark={toggleMark}
+              onCallLoteria={callLoteria}
+              onSendReaction={sendReaction}
+              onDismissRejection={dismissRejection}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
     );
   }
 
