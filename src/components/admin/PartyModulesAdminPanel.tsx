@@ -662,7 +662,7 @@ function GuessSongAdminSection({
     // Synchronous call directly inside onClick preserves browser user-gesture audio unlock
     void playSongCelebration(song.id, song.audioUrl, {
       forceUnmute: true,
-      maxDurationMs: 16_000,
+      maxDurationMs: 20_000,
       onStart: () => {
         setPlayingSongId(song.id);
       },
@@ -674,8 +674,9 @@ function GuessSongAdminSection({
         setAudioNotice(reason);
       },
       onError: () => {
+        setPlayingSongId((prev) => (prev === song.id ? null : prev));
         setAudioNotice(
-          "No se encontró el MP3 en este dispositivo; reproduciendo sintetizador de respaldo."
+          "No se pudo cargar el archivo MP3; usando sintetizador de respaldo."
         );
       },
     });
@@ -1049,7 +1050,7 @@ function GuessSongAdminSection({
                 ) : (
                   <>
                     <Volume2 className="h-4 w-4 text-[#1D4ED8]" />
-                    <span>Probar / Reproducir Coro en Todos</span>
+                    <span>Probar / Reproducir Audio</span>
                   </>
                 )}
               </button>

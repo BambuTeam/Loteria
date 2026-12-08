@@ -790,7 +790,7 @@ export function preloadSongAudio(songId: number, audioUrl?: string): void {
 
   const song = getSongById(songId);
   const resolvedUrl =
-    audioUrl ?? song?.audioUrl ?? `/canciones-audio/${songId}.mp3?v=2`;
+    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3`;
   if (mp3FailedSet.has(resolvedUrl)) return;
 
   preloadingInFlight.add(songId);
@@ -856,18 +856,24 @@ export async function playSongCelebration(
 
   const song = getSongById(songId);
   const resolvedUrl =
-    audioUrl ?? song?.audioUrl ?? `/canciones-audio/${songId}.mp3?v=2`;
+    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3`;
   const preloadedSrc = preloadedBlobUrls.get(songId);
 
   if (!preloadedSrc && mp3FailedSet.has(resolvedUrl)) {
     console.warn(
       `[songSynth] MP3 no disponible previamente (${resolvedUrl}), usando sintetizador Web Audio.`
     );
-    startSynthArrangement(songId, token, options, effectiveMuted);
+    const started = startSynthArrangement(
+      songId,
+      token,
+      options,
+      effectiveMuted
+    );
+    if (!started) options?.onEnd?.();
     return;
   }
 
-  const maxDurationMs = options?.maxDurationMs ?? 16_000;
+  const maxDurationMs = options?.maxDurationMs ?? 20_000;
   const playSrc = preloadedSrc ?? resolvedUrl;
 
   const audio = new Audio(playSrc);
@@ -893,7 +899,13 @@ export async function playSongCelebration(
       mp3FailedSet.add(resolvedUrl);
     }
     options?.onError?.(reason);
-    startSynthArrangement(songId, token, options, effectiveMuted);
+    const started = startSynthArrangement(
+      songId,
+      token,
+      options,
+      effectiveMuted
+    );
+    if (!started) options?.onEnd?.();
   };
 
   audio.onerror = () => {

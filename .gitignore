@@ -9,5 +9,3 @@ out
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
-public/audio/canciones/*.mp3
-audio/canciones/*.mp3
