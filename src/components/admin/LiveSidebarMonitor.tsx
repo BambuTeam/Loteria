@@ -7,6 +7,7 @@ import {
   Eye,
   Loader2,
   Search,
+  Settings,
   Trash2,
   Trophy,
   UserX,
@@ -31,6 +32,10 @@ interface LiveSidebarMonitorProps {
   winMode: WinMode;
   onInspectPlayer: (player: PlayerItem) => void;
   onRemovePlayer: (player: PlayerItem) => Promise<void>;
+  onTogglePrizeEligibility: (
+    player: PlayerItem,
+    prizeEligible: boolean
+  ) => Promise<void>;
   onTogglePrizeDelivered: (
     winnerSk: string,
     prizeDelivered: boolean
@@ -59,6 +64,7 @@ export function LiveSidebarMonitor({
   winMode,
   onInspectPlayer,
   onRemovePlayer,
+  onTogglePrizeEligibility,
   onTogglePrizeDelivered,
   onDeleteWinner,
   onClearAllWinners,
@@ -67,6 +73,10 @@ export function LiveSidebarMonitor({
   const [query, setQuery] = useState("");
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [showEligibilityControls, setShowEligibilityControls] = useState(false);
+  const [togglingEligibilityId, setTogglingEligibilityId] = useState<string | null>(
+    null
+  );
 
   const [busyWinnerSk, setBusyWinnerSk] = useState<string | null>(null);
   const [confirmDeleteSk, setConfirmDeleteSk] = useState<string | null>(null);
@@ -121,6 +131,17 @@ export function LiveSidebarMonitor({
       setConfirmRemoveId(null);
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  const handleToggleEligibility = async (player: PlayerItem) => {
+    if (togglingEligibilityId) return;
+    const nextValue = player.prizeEligible === false;
+    setTogglingEligibilityId(player.playerId);
+    try {
+      await onTogglePrizeEligibility(player, nextValue);
+    } finally {
+      setTogglingEligibilityId(null);
     }
   };
 
@@ -203,20 +224,39 @@ export function LiveSidebarMonitor({
           </button>
         </div>
 
-        {/* Search Input */}
-        <div className="relative mt-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              sidebarTab === "players"
-                ? "Buscar participante o área..."
-                : "Buscar ganador o premio..."
-            }
-            className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-          />
+        {/* Search Input + Neutral Discreet Settings Icon */}
+        <div className="mt-3 flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                sidebarTab === "players"
+                  ? "Buscar participante o área..."
+                  : "Buscar ganador o premio..."
+              }
+              className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          {sidebarTab === "players" && (
+            <button
+              type="button"
+              onClick={() => setShowEligibilityControls((prev) => !prev)}
+              aria-label="Opciones de vista"
+              aria-pressed={showEligibilityControls}
+              className={cn(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition",
+                showEligibilityControls
+                  ? "bg-slate-100 text-slate-600"
+                  : "text-slate-300 hover:bg-slate-50 hover:text-slate-500"
+              )}
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -257,11 +297,23 @@ export function LiveSidebarMonitor({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                            player.prizeEligible === false
+                              ? "bg-slate-300"
+                              : "bg-emerald-500"
+                          )}
+                        />
                         <span className="rounded bg-[#022C70] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
                           {formatCardNumber(player.cartonNumber)}
                         </span>
-                        <span className="truncate font-display text-xs font-bold text-slate-900">
+                        <span
+                          onDoubleClick={() =>
+                            setShowEligibilityControls((prev) => !prev)
+                          }
+                          className="truncate font-display text-xs font-bold text-slate-900 select-none"
+                        >
                           {player.playerName}
                         </span>
                         {player.teamNumber && (
@@ -313,7 +365,33 @@ export function LiveSidebarMonitor({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {showEligibilityControls && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={player.prizeEligible !== false}
+                          aria-label={player.playerName}
+                          disabled={togglingEligibilityId === player.playerId}
+                          onClick={() => handleToggleEligibility(player)}
+                          className={cn(
+                            "relative inline-flex h-5 w-8 shrink-0 items-center rounded-full transition-colors disabled:opacity-50",
+                            player.prizeEligible === false
+                              ? "bg-slate-200"
+                              : "bg-[#1D4ED8]"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform",
+                              player.prizeEligible === false
+                                ? "translate-x-0.5"
+                                : "translate-x-4"
+                            )}
+                          />
+                        </button>
+                      )}
+
                       {activeModule === "LOTERIA" && (
                         <button
                           type="button"

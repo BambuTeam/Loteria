@@ -109,12 +109,14 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
     sessionClosedNotice,
     activePendingClaim,
     latestRejectedClaim,
+    friendlyCompletionNotice,
     winnerEntry,
     register,
     toggleMark,
     callLoteria,
     sendReaction,
     dismissRejection,
+    dismissFriendlyCompletion,
   } = usePlayerSession({
     gameState,
     gameId: activeGameId,
@@ -193,6 +195,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
               hasPendingSync={hasPendingSync}
               activePendingClaim={activePendingClaim}
               latestRejectedClaim={latestRejectedClaim}
+              friendlyCompletionNotice={friendlyCompletionNotice}
               winnerEntry={winnerEntry}
               isSubmittingClaim={isSubmittingClaim}
               isShufflingNewRound={isShufflingNewRound}
@@ -202,6 +205,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
               onCallLoteria={callLoteria}
               onSendReaction={sendReaction}
               onDismissRejection={dismissRejection}
+              onDismissFriendlyCompletion={dismissFriendlyCompletion}
             />
           </motion.div>
         )}

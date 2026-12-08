@@ -11,6 +11,7 @@ import {
   setGameQrVisible,
   setGameRoundNumber,
   setGameWinMode,
+  setPlayerPrizeEligibility,
   toggleHistoricalWinnerPrize,
 } from "@/lib/dynamoRepository";
 import {
@@ -56,6 +57,7 @@ export async function POST(request: NextRequest) {
       winnerSk?: string;
       prizeDelivered?: boolean;
       qrVisible?: boolean;
+      prizeEligible?: boolean;
       roundNumber?: number;
       clearHistoricalWinners?: boolean;
       activeModule?: ActiveModule;
@@ -191,6 +193,28 @@ export async function POST(request: NextRequest) {
         const state = await removePlayerFromGame({
           gameId,
           playerId: body.playerId,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "TOGGLE_PRIZE_ELIGIBILITY": {
+        if (
+          !gameId ||
+          !body.playerId ||
+          typeof body.prizeEligible !== "boolean"
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "gameId, playerId y prizeEligible (boolean) son obligatorios.",
+            },
+            { status: 400 }
+          );
+        }
+        const state = await setPlayerPrizeEligibility({
+          gameId,
+          playerId: body.playerId,
+          prizeEligible: body.prizeEligible,
         });
         return NextResponse.json({ ok: true, state });
       }

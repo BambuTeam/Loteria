@@ -46,6 +46,7 @@ interface PlayerBoardProps {
   hasPendingSync: boolean;
   activePendingClaim: PlayerItem | null;
   latestRejectedClaim: PlayerItem | null;
+  friendlyCompletionNotice?: string | null;
   winnerEntry: WinnerEntry | null;
   isSubmittingClaim: boolean;
   isShufflingNewRound?: boolean;
@@ -55,6 +56,7 @@ interface PlayerBoardProps {
   onCallLoteria: () => Promise<void>;
   onSendReaction: (emoji: ReactionEmoji) => Promise<boolean>;
   onDismissRejection: () => void;
+  onDismissFriendlyCompletion?: () => void;
 }
 
 export function PlayerBoard({
@@ -70,6 +72,7 @@ export function PlayerBoard({
   hasPendingSync,
   activePendingClaim,
   latestRejectedClaim,
+  friendlyCompletionNotice = null,
   winnerEntry,
   isSubmittingClaim,
   isShufflingNewRound = false,
@@ -79,6 +82,7 @@ export function PlayerBoard({
   onCallLoteria,
   onSendReaction,
   onDismissRejection,
+  onDismissFriendlyCompletion,
 }: PlayerBoardProps) {
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [shakingCardId, setShakingCardId] = useState<string | null>(null);
@@ -150,6 +154,13 @@ export function PlayerBoard({
     }
     prevReadyRef.current = readiness.isReady;
   }, [readiness.isReady]);
+
+  useEffect(() => {
+    if (friendlyCompletionNotice) {
+      fireWinnerConfetti("mobile");
+      triggerHaptic([60, 40, 80]);
+    }
+  }, [friendlyCompletionNotice]);
 
   useEffect(() => {
     if (!winnerEntry) {
@@ -787,6 +798,66 @@ export function PlayerBoard({
               <p className="mt-1.5 text-sm text-slate-500">
                 El coordinador está confirmando tu jugada en pantalla.
               </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Friendly Completion Modal (warm participation confirmation) */}
+      <AnimatePresence>
+        {friendlyCompletionNotice && !winnerEntry && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-5 backdrop-blur-sm"
+            onClick={() => onDismissFriendlyCompletion?.()}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 320, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm overflow-hidden rounded-3xl border border-[#D4AF37]/60 bg-white text-center shadow-2xl"
+            >
+              <div className="h-1.5 w-full bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
+              <div className="p-7">
+                <div className="mb-4 flex justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={brand.christmasTitle}
+                    alt="Convivio Navideño"
+                    draggable={false}
+                    className="h-12 w-auto object-contain sm:h-14"
+                  />
+                </div>
+
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#D4AF37]/50 bg-emerald-600 text-white">
+                  <Check className="h-7 w-7 stroke-[3]" />
+                </div>
+
+                <h2 className="mt-4 font-display text-2xl font-extrabold tracking-[-0.03em] text-slate-900">
+                  ¡Cartón completado!
+                </h2>
+                <p className="mt-2 text-sm font-medium text-slate-600">
+                  {friendlyCompletionNotice ===
+                  "¡Cartón completado! Sigue disfrutando el convivio"
+                    ? "Sigue disfrutando el convivio"
+                    : friendlyCompletionNotice}
+                </p>
+                <p className="mt-2 text-xs tabular-nums text-slate-400">
+                  {session.playerName} · Cartón {formatCardNumber(session.cartonNumber)}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => onDismissFriendlyCompletion?.()}
+                  className="mt-6 w-full rounded-2xl bg-[#022C70] py-3.5 font-display text-sm font-bold tracking-[-0.01em] text-white transition hover:bg-[#1D4ED8]"
+                >
+                  Continuar
+                </button>
+              </div>
             </motion.div>
           </motion.div>
         )}

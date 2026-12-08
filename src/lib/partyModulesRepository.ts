@@ -196,7 +196,7 @@ export async function setActiveModule(
     };
   }
   await persistMetadataModules({ pk, meta, activeModule, modules });
-  return getGameState(cleanId);
+  return getGameState(cleanId, { includeAdminFields: true });
 }
 
 // ============================================================================
@@ -334,7 +334,7 @@ export async function runTriviaAdminAction(params: {
 
   modules.trivia = trivia;
   await persistMetadataModules({ pk, meta, modules });
-  return getGameState(cleanId);
+  return getGameState(cleanId, { includeAdminFields: true });
 }
 
 export async function submitTriviaAnswer(params: {
@@ -489,7 +489,7 @@ export async function assignTeamsToPlayers(
   };
 
   await persistMetadataModules({ pk, meta, modules });
-  return getGameState(cleanId);
+  return getGameState(cleanId, { includeAdminFields: true });
 }
 
 export async function runGuessSongAdminAction(params: {
@@ -670,7 +670,7 @@ export async function runGuessSongAdminAction(params: {
 
   modules.guessSong = guessSong;
   await persistMetadataModules({ pk, meta, modules });
-  return getGameState(cleanId);
+  return getGameState(cleanId, { includeAdminFields: true });
 }
 
 /**
@@ -975,7 +975,21 @@ export async function runRaffleAdminAction(params: {
         );
       }
 
-      const winner = eligible[Math.floor(Math.random() * eligible.length)];
+      // Visually display ALL connected participants in the roulette, while selecting
+      // the prize winner strictly from players with `prizeEligible !== false`.
+      const playerById = new Map(players.map((p) => [p.playerId, p]));
+      const prizeEligiblePool = eligible.filter(
+        (c) => playerById.get(c.playerId)?.prizeEligible !== false
+      );
+
+      if (prizeEligiblePool.length === 0) {
+        throw new Error(
+          "No hay participantes disponibles para este sorteo."
+        );
+      }
+
+      const winner =
+        prizeEligiblePool[Math.floor(Math.random() * prizeEligiblePool.length)];
 
       raffle.prizeName = prizeName;
       raffle.excludePreviousWinners = excludePrev;
@@ -1049,5 +1063,5 @@ export async function runRaffleAdminAction(params: {
 
   modules.raffle = raffle;
   await persistMetadataModules({ pk, meta, modules });
-  return getGameState(cleanId);
+  return getGameState(cleanId, { includeAdminFields: true });
 }

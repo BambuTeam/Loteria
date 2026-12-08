@@ -184,6 +184,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     gameId,
     intervalMs: 2000,
     enabled: Boolean(adminPin),
+    adminPin: adminPin ?? undefined,
   });
 
   const callAdminApi = useCallback(
@@ -666,6 +667,26 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     try {
       window.localStorage.setItem(ADMIN_GAME_ID_STORAGE_KEY, clean);
     } catch {}
+  };
+
+  const handleTogglePrizeEligibility = async (
+    player: PlayerItem,
+    prizeEligible: boolean
+  ) => {
+    setActionError(null);
+    try {
+      const json = await callAdminApi({
+        action: "TOGGLE_PRIZE_ELIGIBILITY",
+        gameId,
+        playerId: player.playerId,
+        prizeEligible,
+      });
+      if (json.state) replaceData(json.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "No se pudo actualizar el estado."
+      );
+    }
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -1289,6 +1310,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     setAuditedPlayerId(player.playerId)
                   }
                   onRemovePlayer={handleRemovePlayer}
+                  onTogglePrizeEligibility={handleTogglePrizeEligibility}
                   onTogglePrizeDelivered={handleTogglePrizeDelivered}
                   onDeleteWinner={handleDeleteWinner}
                   onClearAllWinners={handleClearAllWinners}

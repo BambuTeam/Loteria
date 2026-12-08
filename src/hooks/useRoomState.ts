@@ -8,8 +8,9 @@ export function useGamePolling(params: {
   gameId: string | null;
   intervalMs: number;
   enabled?: boolean;
+  adminPin?: string;
 }) {
-  const { gameId, intervalMs, enabled = true } = params;
+  const { gameId, intervalMs, enabled = true, adminPin } = params;
   const [data, setData] = useState<GameStateResponse | null>(null);
   const [loading, setLoading] = useState(Boolean(gameId && enabled));
   const [status, setStatus] = useState<PollingStatus>("connecting");
@@ -25,10 +26,15 @@ export function useGamePolling(params: {
 
       inFlightRef.current = true;
       try {
+        const headers: Record<string, string> = {};
+        if (adminPin) {
+          headers["x-admin-pin"] = adminPin;
+        }
         const res = await fetch(
           `/api/game/state?gameId=${encodeURIComponent(gameId)}`,
           {
             cache: "no-store",
+            headers,
           }
         );
         if (!res.ok) {
@@ -52,7 +58,7 @@ export function useGamePolling(params: {
         inFlightRef.current = false;
       }
     },
-    [gameId, enabled]
+    [gameId, enabled, adminPin]
   );
 
   useEffect(() => {

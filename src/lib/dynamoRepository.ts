@@ -538,11 +538,69 @@ export async function removePlayerFromGame(params: {
   return getGameState(cleanId);
 }
 
+function stripPrivatePlayerFields(player: PlayerItem): PlayerItem {
+  const { prizeEligible: _ignored, ...publicPlayer } = player;
+  void _ignored;
+  return publicPlayer;
+}
+
+/**
+ * TOGGLE_PRIZE_ELIGIBILITY (Admin, PIN-protected):
+ * Discreetly updates `prizeEligible` on `PLAYER#${playerId}` in DynamoDB.
+ */
+export async function setPlayerPrizeEligibility(params: {
+  gameId: string;
+  playerId: string;
+  prizeEligible: boolean;
+}): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(params.gameId);
+  const cleanPlayerId = params.playerId.trim();
+  if (!cleanId || !cleanPlayerId) {
+    throw new Error("gameId y playerId son obligatorios.");
+  }
+
+  const pk = gamePk(cleanId);
+  const sk = `PLAYER#${cleanPlayerId}`;
+  const doc = getDynamoDocClient();
+  const now = Date.now();
+  const eligible = Boolean(params.prizeEligible);
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: sk },
+        UpdateExpression: "SET prizeEligible = :pe, updatedAt = :now",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":pe": eligible,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    const partition = getMemTable().get(pk);
+    const existing = partition?.get(sk) as PlayerItem | undefined;
+    if (!existing) throw new Error("Jugador no encontrado.");
+    partition!.set(sk, {
+      ...existing,
+      prizeEligible: eligible,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId, { includeAdminFields: true });
+}
+
 // ============================================================================
 // Core Single-Table Operations
 // ============================================================================
 
-export async function getGameState(gameId: string): Promise<GameStateResponse> {
+export async function getGameState(
+  gameId: string,
+  options?: { includeAdminFields?: boolean }
+): Promise<GameStateResponse> {
+  const includeAdminFields = Boolean(options?.includeAdminFields);
   const cleanId = sanitizeGameId(gameId);
   const { elementos } = scanLocalAssets();
   const doc = getDynamoDocClient();
@@ -633,8 +691,31 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
 
   players.sort((a, b) => a.cartonNumber - b.cartonNumber);
 
-  const claims = players
-    .filter((p) => p.hasClaimedLoteria && p.claimStatus === "pending")
+  const ineligibleIds = new Set<string>(
+    players
+      .filter((p) => p.prizeEligible === false)
+      .map((p) => p.playerId)
+  );
+
+  const normalizedModules = normalizePartyModules(resolvedMeta.modules);
+  normalizedModules.trivia = {
+    ...normalizedModules.trivia,
+    officialLeaderboard: Object.values(normalizedModules.trivia.scores)
+      .filter((entry) => !ineligibleIds.has(entry.playerId))
+      .sort((a, b) => b.points - a.points),
+  };
+
+  const visiblePlayers = includeAdminFields
+    ? players
+    : players.map(stripPrivatePlayerFields);
+
+  const claims = visiblePlayers
+    .filter(
+      (p) =>
+        p.hasClaimedLoteria &&
+        p.claimStatus === "pending" &&
+        !ineligibleIds.has(p.playerId)
+    )
     .sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0));
 
   // Only return the latest 15 reactions from the last 8 seconds
@@ -665,11 +746,11 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       winners: resolvedMeta.winners ?? {},
       qrVisible: resolvedMeta.qrVisible !== false,
       activeModule: normalizeActiveModule(resolvedMeta.activeModule),
-      modules: normalizePartyModules(resolvedMeta.modules),
+      modules: normalizedModules,
       createdAt: resolvedMeta.createdAt,
       updatedAt: resolvedMeta.updatedAt,
     },
-    players,
+    players: visiblePlayers,
     claims,
     historicalWinners,
     reactions,
@@ -1618,7 +1699,7 @@ export async function joinGameWithUniqueCarton(params: {
   const alreadyJoined = await findExistingDevicePlayer();
   if (alreadyJoined) {
     return {
-      player: alreadyJoined,
+      player: stripPrivatePlayerFields(alreadyJoined),
       sessionId: meta.sessionId,
       activeRoundId: meta.activeRoundId,
     };
@@ -1753,7 +1834,7 @@ export async function joinGameWithUniqueCarton(params: {
           const concurrentSelf = await findExistingDevicePlayer();
           if (concurrentSelf) {
             return {
-              player: concurrentSelf,
+              player: stripPrivatePlayerFields(concurrentSelf),
               sessionId: meta.sessionId,
               activeRoundId: meta.activeRoundId,
             };
@@ -1844,6 +1925,7 @@ export async function joinGameWithUniqueCarton(params: {
     claimedAt: null,
     resolvedAt: null,
     winnerPlace: null,
+    prizeEligible: true,
     ...(assignedTeamNumber ? { teamNumber: assignedTeamNumber } : {}),
     roundNumber: Number(meta.roundNumber ?? 1),
     joinedAt: now,
@@ -1862,7 +1944,7 @@ export async function joinGameWithUniqueCarton(params: {
   }
 
   return {
-    player: playerItem,
+    player: stripPrivatePlayerFields(playerItem),
     sessionId: meta.sessionId,
     activeRoundId: meta.activeRoundId,
   };
@@ -2079,6 +2161,7 @@ export async function submitAndValidateClaim(params: {
   claimValid: boolean;
   claimReason: string;
   verdictLabel: string;
+  friendlyCompletion?: boolean;
   player: PlayerItem;
 }> {
   const cleanId = sanitizeGameId(params.gameId);
@@ -2159,6 +2242,40 @@ export async function submitAndValidateClaim(params: {
     }
   }
 
+  // Silent non-prize-eligible completion: confirm warmly on player's phone
+  // without creating an official claim, projector winner, or prize history entry.
+  if (claimValid && player.prizeEligible === false) {
+    const quietUpdatedPlayer: PlayerItem = {
+      ...player,
+      markedIds: finalMarkedIds,
+      updatedAt: now,
+    };
+
+    if (doc) {
+      await doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: sk },
+          UpdateExpression: "SET markedIds = :marks, updatedAt = :now",
+          ExpressionAttributeValues: {
+            ":marks": finalMarkedIds,
+            ":now": now,
+          },
+        })
+      );
+    } else {
+      getMemPartition(pk).set(sk, quietUpdatedPlayer);
+    }
+
+    return {
+      claimValid: true,
+      claimReason: "¡Cartón completado! Sigue disfrutando el convivio",
+      verdictLabel: audit.verdictLabel,
+      friendlyCompletion: true,
+      player: stripPrivatePlayerFields(quietUpdatedPlayer),
+    };
+  }
+
   const updatedPlayer: PlayerItem = {
     ...player,
     markedIds: finalMarkedIds,
@@ -2195,7 +2312,7 @@ export async function submitAndValidateClaim(params: {
     claimValid,
     claimReason,
     verdictLabel: audit.verdictLabel,
-    player: updatedPlayer,
+    player: stripPrivatePlayerFields(updatedPlayer),
   };
 }
 
@@ -2247,6 +2364,9 @@ export async function resolvePlayerClaim(params: {
   }
 
   if (params.decision === "approve") {
+    if (player.prizeEligible === false) {
+      return getGameState(cleanId, { includeAdminFields: true });
+    }
     const existingWinners = Object.values(meta.winners ?? {});
     if (existingWinners.length > 0) {
       throw new Error(

@@ -87,6 +87,8 @@ export interface TriviaModuleState {
   questions: TriviaQuestion[];
   answersByQuestion: Record<string, Record<string, TriviaPlayerAnswer>>;
   scores: Record<string, TriviaScoreEntry>;
+  /** Server-filtered podium excluding non-prize-eligible players (computed without exposing flags) */
+  officialLeaderboard?: TriviaScoreEntry[];
 }
 
 export interface GuessSongItem {
@@ -223,6 +225,7 @@ export interface PlayerItem {
   claimedAt: number | null;
   resolvedAt: number | null;
   winnerPlace: WinnerPlace | null;
+  prizeEligible?: boolean;
   roundNumber?: number;
   joinedAt: number;
   updatedAt: number;

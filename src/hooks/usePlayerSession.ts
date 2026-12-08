@@ -48,6 +48,9 @@ export function usePlayerSession(params: {
   const [dismissedRejectionAt, setDismissedRejectionAt] = useState<number | null>(
     null
   );
+  const [friendlyCompletionNotice, setFriendlyCompletionNotice] = useState<
+    string | null
+  >(null);
   const [isShufflingNewRound, setIsShufflingNewRound] = useState(false);
   const [shufflingRoundNumber, setShufflingRoundNumber] = useState<number | null>(
     null
@@ -184,6 +187,7 @@ export function usePlayerSession(params: {
       setSession(updatedForRound);
       savePlayerSessionLocal(updatedForRound);
       setDismissedRejectionAt(null);
+      setFriendlyCompletionNotice(null);
       setHasPendingSync(false);
       pendingMarksRef.current = null;
 
@@ -503,9 +507,18 @@ export function usePlayerSession(params: {
           markedIds: session.markedIds,
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as {
+        error?: string;
+        friendlyCompletion?: boolean;
+        claimReason?: string;
+      };
       if (!res.ok) {
         throw new Error(json.error || "No se pudo enviar tu aviso de Lotería.");
+      }
+      if (json.friendlyCompletion) {
+        setFriendlyCompletionNotice(
+          json.claimReason || "¡Cartón completado! Sigue disfrutando el convivio"
+        );
       }
       await onRefreshState();
     } catch (err) {
@@ -551,6 +564,10 @@ export function usePlayerSession(params: {
     }
   }, [latestRejectedClaim]);
 
+  const dismissFriendlyCompletion = useCallback(() => {
+    setFriendlyCompletionNotice(null);
+  }, []);
+
   return {
     session,
     sessionLoaded,
@@ -563,11 +580,13 @@ export function usePlayerSession(params: {
     sessionClosedNotice,
     activePendingClaim,
     latestRejectedClaim,
+    friendlyCompletionNotice,
     winnerEntry,
     register,
     toggleMark,
     callLoteria,
     sendReaction,
     dismissRejection,
+    dismissFriendlyCompletion,
   };
 }

@@ -158,13 +158,11 @@ function TriviaAdminSection({
   ]);
   const [newCorrectIndex, setNewCorrectIndex] = useState(0);
 
-  const topScores = useMemo(
-    () =>
-      Object.values(trivia.scores)
-        .sort((a, b) => b.points - a.points)
-        .slice(0, 8),
-    [trivia.scores]
-  );
+  const topScores = useMemo(() => {
+    const source =
+      trivia.officialLeaderboard ?? Object.values(trivia.scores);
+    return [...source].sort((a, b) => b.points - a.points).slice(0, 8);
+  }, [trivia.officialLeaderboard, trivia.scores]);
 
   const handleAddQuestion = async (e: React.FormEvent) => {
     e.preventDefault();

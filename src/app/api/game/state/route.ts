@@ -18,7 +18,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const state = await getGameState(gameId);
+    const expectedPin = process.env.ADMIN_PIN?.trim() || "TRITECH2026";
+    const providedPin = request.headers.get("x-admin-pin")?.trim() || "";
+    const isAdminRequest =
+      providedPin.length > 0 && providedPin === expectedPin;
+
+    const state = await getGameState(gameId, {
+      includeAdminFields: isAdminRequest,
+    });
     return NextResponse.json(state, {
       headers: {
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",

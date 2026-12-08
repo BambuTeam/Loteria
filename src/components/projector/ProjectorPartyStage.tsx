@@ -114,13 +114,11 @@ function TriviaProjectorView({
     [question, trivia.answersByQuestion]
   );
 
-  const top5 = useMemo(
-    () =>
-      Object.values(trivia.scores)
-        .sort((a, b) => b.points - a.points)
-        .slice(0, 5),
-    [trivia.scores]
-  );
+  const top5 = useMemo(() => {
+    const source =
+      trivia.officialLeaderboard ?? Object.values(trivia.scores);
+    return [...source].sort((a, b) => b.points - a.points).slice(0, 5);
+  }, [trivia.officialLeaderboard, trivia.scores]);
 
   const maxPoints = top5[0]?.points || 1;
   const durationMs = Math.max(5000, trivia.durationSec * 1000);
