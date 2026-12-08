@@ -538,15 +538,22 @@ function GuessSongProjectorView({
           </span>
         </div>
 
-        {/* Protagonist WhatsApp-Style Animated Sticker (with automatic emoji fallback) */}
-        <div className="mt-5 flex min-h-[260px] items-center justify-center sm:min-h-[320px]">
+        {/* Protagonist Panoramic (~3:1) WhatsApp-Style Animated Sticker Strip */}
+        <div className="mt-5 flex w-full items-center justify-center px-1 sm:px-3">
           {currentSong ? (
             <AnimatedSongSticker
-              src={currentSong.stickerUrl}
+              songId={currentSong.id}
+              stickerUrl={currentSong.stickerUrl}
               fallbackEmojis={currentSong.emojis}
-              isRevealed={guessSong.status === "REVEALED"}
+              status={
+                guessSong.status === "REVEALED"
+                  ? "REVEALED"
+                  : guessSong.status === "OPEN" && activeSpeaker
+                    ? "BUZZED"
+                    : guessSong.status
+              }
+              variant="projector"
               alt={`Pista canción #${guessSong.currentSongIndex + 1}`}
-              size="projector"
             />
           ) : (
             <span className="text-6xl sm:text-8xl">🎵🎄✨</span>

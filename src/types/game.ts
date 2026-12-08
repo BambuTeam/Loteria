@@ -92,7 +92,7 @@ export interface TriviaModuleState {
 }
 
 export interface GuessSongItem {
-  id: string;
+  id: number;
   emojis: string;
   title: string;
   artist: string;
@@ -123,9 +123,9 @@ export interface GuessSongModuleState {
   status: "WAITING" | "OPEN" | "REVEALED";
   currentSongIndex: number;
   openedAt: number | null;
-  revealedSongId: string | null;
+  revealedSongId: number | string | null;
   revealedAtMs: number | null;
-  audioCueSongId: string | null;
+  audioCueSongId: number | string | null;
   audioCueAtMs: number | null;
   audioStoppedAtMs: number | null;
   lastWrittenGuess: GuessSongWrittenGuess | null;

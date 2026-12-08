@@ -874,13 +874,20 @@ function GuessSongAdminSection({
             </div>
 
             <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
+              <div className="flex items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-3 py-2.5 shadow-sm">
                 <AnimatedSongSticker
-                  src={currentSong.stickerUrl}
+                  songId={currentSong.id}
+                  stickerUrl={currentSong.stickerUrl}
                   fallbackEmojis={currentSong.emojis}
-                  isRevealed={guessSong.status === "REVEALED"}
+                  status={
+                    guessSong.status === "REVEALED"
+                      ? "REVEALED"
+                      : guessSong.status === "OPEN" && activeSpeaker
+                        ? "BUZZED"
+                        : guessSong.status
+                  }
+                  variant="admin"
                   alt={`Sticker canción #${guessSong.currentSongIndex + 1}`}
-                  size="admin"
                 />
               </div>
 
