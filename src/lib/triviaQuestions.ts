@@ -2,7 +2,7 @@ import type { TriviaQuestion, TriviaScoreEntry } from "@/types/game";
 
 export type { TriviaQuestion };
 
-export const TRIVIA_BANK_VERSION = 2;
+export const TRIVIA_BANK_VERSION = 3;
 export const DEFAULT_TRIVIA_TIME_LIMIT_SEC = 20;
 
 /**
@@ -33,7 +33,7 @@ export function formatTriviaTimeSec(totalMs?: number | null): string {
   return `${(safeMs / 1000).toFixed(1)}s`;
 }
 
-const LEGACY_DEFAULT_IDS = [
+const LEGACY_V1_DEFAULT_IDS = [
   "trv-1",
   "trv-2",
   "trv-3",
@@ -44,6 +44,19 @@ const LEGACY_DEFAULT_IDS = [
   "trv-8",
   "trv-9",
   "trv-10",
+] as const;
+
+const LEGACY_V2_DEFAULT_IDS = [
+  "trv-50-anos",
+  "trv-promesa",
+  "trv-tagline",
+  "trv-fuchs",
+  "trv-paises",
+  "trv-nombre-original",
+  "trv-sectores",
+  "trv-proposito",
+  "trv-origen-gt",
+  "trv-equipo",
 ] as const;
 
 /**
@@ -183,6 +196,47 @@ export const DEFAULT_TRIVIA_QUESTIONS: readonly TriviaQuestion[] = [
     correctIndex: 2,
     timeLimitSec: 20,
   },
+  // === 3 PREGUNTAS BONUS OFICIALES ===
+  {
+    id: "trv-bonus-1",
+    category: "Pregunta Bonus #1",
+    question:
+      "¿Qué tradición religiosa se cumple todos los martes en la oficina gracias a Daniel Dubón?",
+    options: [
+      "Traer tamales calientes para todos",
+      "Compartir religiosamente champurradas con toda la empresa",
+      "Invitar a todos a almorzar churrasco",
+      "Regalar vales de gasolina",
+    ],
+    correctIndex: 1,
+    timeLimitSec: 20,
+    isBonus: true,
+  },
+  {
+    id: "trv-bonus-2",
+    category: "Pregunta Bonus #2",
+    question:
+      "Nuestro querido gerente 'Nacho' celebra su cumpleaños exactamente en qué icónica fecha guatemalteca:",
+    options: [
+      "El 15 de septiembre (Día de la Independencia)",
+      "El 1 de noviembre (Día de los Santos)",
+      "El 7 de diciembre (La Quema del Diablo)",
+      "El 24 de diciembre a medianoche",
+    ],
+    correctIndex: 2,
+    timeLimitSec: 20,
+    isBonus: true,
+  },
+  {
+    id: "trv-bonus-3",
+    category: "Pregunta Bonus #3",
+    question:
+      "Todo el mundo en la empresa lo conoce como 'MAX' y es quien reparte el producto, pero ¿cuál es su verdadero nombre de pila?",
+    options: ["Maximiliano", "Emilio", "Mauricio", "Ernesto"],
+    correctIndex: 1,
+    timeLimitSec: 20,
+    isBonus: true,
+  },
 ];
 
 export function cloneDefaultTriviaQuestions(): TriviaQuestion[] {
@@ -190,6 +244,7 @@ export function cloneDefaultTriviaQuestions(): TriviaQuestion[] {
     ...q,
     options: [...q.options] as [string, string, string, string],
     timeLimitSec: q.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC,
+    ...(q.isBonus ? { isBonus: true } : {}),
   }));
 }
 
@@ -206,6 +261,7 @@ export function sanitizeTriviaQuestionInput(input: {
   correctIndex: number;
   timeLimitSec?: number;
   category?: string;
+  isBonus?: boolean;
 }): TriviaQuestion {
   const questionText = String(input.question ?? "").trim().slice(0, 260);
   if (!questionText) {
@@ -235,19 +291,30 @@ export function sanitizeTriviaQuestionInput(input: {
     correctIndex,
     timeLimitSec: sanitizeTimeLimitSec(input.timeLimitSec),
     category: input.category?.trim().slice(0, 48) || "Cultura Tritech",
+    ...(input.isBonus ? { isBonus: true } : {}),
   };
 }
 
 /**
- * Detects an unmodified v1 legacy default bank (`trv-1`..`trv-10`) so existing
- * DynamoDB sessions seamlessly upgrade to the v2 corporate bank without losing
- * any questions created or customized by an admin.
+ * Detects an unmodified legacy default bank (v1 `trv-1..trv-10` or v2 10-question
+ * corporate bank without the 3 Bonus questions) so existing DynamoDB sessions
+ * seamlessly upgrade to v3 (10 corporate + 3 Bonus) without losing custom edits.
  */
 export function isLegacyDefaultTriviaBank(
   questions?: TriviaQuestion[] | null
 ): boolean {
-  if (!questions || questions.length !== LEGACY_DEFAULT_IDS.length) {
-    return false;
+  if (!questions) return false;
+  if (
+    questions.length === LEGACY_V1_DEFAULT_IDS.length &&
+    questions.every((q, idx) => q.id === LEGACY_V1_DEFAULT_IDS[idx])
+  ) {
+    return true;
   }
-  return questions.every((q, idx) => q.id === LEGACY_DEFAULT_IDS[idx]);
+  if (
+    questions.length === LEGACY_V2_DEFAULT_IDS.length &&
+    questions.every((q, idx) => q.id === LEGACY_V2_DEFAULT_IDS[idx])
+  ) {
+    return true;
+  }
+  return false;
 }

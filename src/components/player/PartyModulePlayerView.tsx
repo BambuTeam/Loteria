@@ -508,9 +508,16 @@ function TriviaPlayerControl({
     <div className="space-y-4">
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-soft">
         <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-          <span>
-            Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {question.isBonus && (
+              <span className="rounded-full border border-[#D4AF37] bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                ★ BONUS
+              </span>
+            )}
+            <span>
+              Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length}
+            </span>
+          </div>
           <div className="flex items-center gap-2">
             {!isReveal && (
               <span

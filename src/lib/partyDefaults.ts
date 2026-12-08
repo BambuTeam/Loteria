@@ -206,6 +206,7 @@ export function normalizePartyModules(
           ] as [string, string, string, string],
           correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
           timeLimitSec: sanitizeTimeLimitSec(q.timeLimitSec),
+          ...(q.isBonus ? { isBonus: true } : {}),
         }))
       : defaults.trivia.questions;
 

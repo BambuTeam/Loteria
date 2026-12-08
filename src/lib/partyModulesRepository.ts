@@ -235,6 +235,7 @@ export interface TriviaQuestionPayload {
   correctIndex: number;
   timeLimitSec?: number;
   category?: string;
+  isBonus?: boolean;
 }
 
 export async function runTriviaAdminAction(params: {
@@ -348,6 +349,7 @@ export async function runTriviaAdminAction(params: {
         correctIndex: q.correctIndex,
         timeLimitSec: q.timeLimitSec,
         category: q.category,
+        isBonus: q.isBonus,
       });
       trivia.questions = [...trivia.questions, created];
       trivia.questionsCustomized = true;
@@ -372,6 +374,7 @@ export async function runTriviaAdminAction(params: {
         correctIndex: q.correctIndex,
         timeLimitSec: q.timeLimitSec,
         category: q.category,
+        isBonus: q.isBonus,
       });
       const nextQuestions = [...trivia.questions];
       nextQuestions[existingIdx] = updated;
@@ -495,6 +498,7 @@ export async function runTriviaAdminAction(params: {
           correctIndex: item.correctIndex,
           timeLimitSec: item.timeLimitSec,
           category: item.category,
+          isBonus: item.isBonus,
         })
       );
       trivia.questions = sanitized;

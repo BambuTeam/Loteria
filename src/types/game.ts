@@ -60,6 +60,7 @@ export interface TriviaQuestion {
   correctIndex: number;
   timeLimitSec?: number;
   category?: string;
+  isBonus?: boolean;
 }
 
 export interface TriviaPlayerAnswer {

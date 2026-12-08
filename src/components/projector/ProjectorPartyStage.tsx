@@ -252,10 +252,17 @@ function TriviaProjectorView({
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 text-[#1D4ED8]">
           <HelpCircle className="h-8 w-8" />
         </div>
-        <p className="mt-5 text-xs font-semibold uppercase tracking-[0.16em] text-[#1D4ED8]">
-          Pregunta {trivia.currentQuestionIndex + 1} de {trivia.questions.length}
-          {question?.category ? ` · ${question.category}` : ""}
-        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {question?.isBonus && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37] bg-amber-50 px-3 py-0.5 text-xs font-extrabold uppercase tracking-[0.14em] text-amber-800">
+              ★ PREGUNTA BONUS
+            </span>
+          )}
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#1D4ED8]">
+            Pregunta {trivia.currentQuestionIndex + 1} de {trivia.questions.length}
+            {question?.category ? ` · ${question.category}` : ""}
+          </p>
+        </div>
         <h1
           className={cn(
             "mt-2 font-display font-extrabold tracking-[-0.03em] text-slate-900",
@@ -286,10 +293,17 @@ function TriviaProjectorView({
       {/* Top Meta Row + Countdown Progress Bar */}
       <div className="shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-            Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length} ·{" "}
-            {question.category || "Cultura Tritech"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {question.isBonus && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37] bg-amber-50 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.14em] text-amber-800 shadow-sm">
+                ★ PREGUNTA BONUS
+              </span>
+            )}
+            <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+              Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length} ·{" "}
+              {question.category || "Cultura Tritech"}
+            </span>
+          </div>
 
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 font-display text-xs font-bold tabular-nums text-[#1D4ED8]">
