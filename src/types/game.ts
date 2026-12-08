@@ -125,6 +125,7 @@ export interface GuessSongModuleState {
   openedAt: number | null;
   revealedSongId: number | string | null;
   revealedAtMs: number | null;
+  audioStartedAt: number | null;
   audioCueSongId: number | string | null;
   audioCueAtMs: number | null;
   audioStoppedAtMs: number | null;

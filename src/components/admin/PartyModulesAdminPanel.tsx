@@ -26,9 +26,15 @@ import {
 } from "lucide-react";
 import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
 import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
+import {
+  playSongCelebration,
+  preloadSongAudio,
+  stopSongCelebration,
+} from "@/lib/songSynth";
 import { cn } from "@/lib/utils";
 import type {
   ActiveModule,
+  GuessSongItem,
   PartyModulesState,
   PlayerItem,
   TeamNumber,
@@ -595,6 +601,29 @@ function TriviaAdminSection({
 // 2. ADIVINA LA CANCIÓN ADMIN (Equipos 1 al 5 + 12 Canciones + Cola en Vivo)
 // ============================================================================
 
+function AdminAudioEqualizer() {
+  return (
+    <span
+      className="inline-flex h-3.5 items-end gap-[2px]"
+      aria-hidden="true"
+    >
+      <span className="h-3 w-[2.5px] animate-pulse rounded-full bg-[#1D4ED8]" />
+      <span
+        className="h-2 w-[2.5px] animate-pulse rounded-full bg-[#1D4ED8]"
+        style={{ animationDelay: "120ms" }}
+      />
+      <span
+        className="h-3.5 w-[2.5px] animate-pulse rounded-full bg-[#1D4ED8]"
+        style={{ animationDelay: "240ms" }}
+      />
+      <span
+        className="h-2.5 w-[2.5px] animate-pulse rounded-full bg-[#1D4ED8]"
+        style={{ animationDelay: "360ms" }}
+      />
+    </span>
+  );
+}
+
 function GuessSongAdminSection({
   modules,
   players,
@@ -610,6 +639,53 @@ function GuessSongAdminSection({
   const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
   const activeSpeaker = guessSong.buzzQueue[0] ?? null;
   const waitingQueue = guessSong.buzzQueue.slice(1);
+  const [playingSongId, setPlayingSongId] = useState<number | null>(null);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
+
+  // Silently preload the selected song on the admin laptop too for instant playback
+  useEffect(() => {
+    if (currentSong) {
+      preloadSongAudio(currentSong.id, currentSong.audioUrl);
+    }
+  }, [currentSong]);
+
+  // Stop local audio when leaving the Guess Song panel
+  useEffect(() => {
+    return () => {
+      stopSongCelebration();
+    };
+  }, []);
+
+  const triggerAdminAudio = (song: GuessSongItem) => {
+    setAudioNotice(null);
+    setPlayingSongId(song.id);
+    // Synchronous call directly inside onClick preserves browser user-gesture audio unlock
+    void playSongCelebration(song.id, song.audioUrl, {
+      forceUnmute: true,
+      maxDurationMs: 16_000,
+      onStart: () => {
+        setPlayingSongId(song.id);
+      },
+      onEnd: () => {
+        setPlayingSongId((prev) => (prev === song.id ? null : prev));
+      },
+      onBlocked: (reason) => {
+        setPlayingSongId(null);
+        setAudioNotice(reason);
+      },
+      onError: () => {
+        setAudioNotice(
+          "No se encontró el MP3 en este dispositivo; reproduciendo sintetizador de respaldo."
+        );
+      },
+    });
+  };
+
+  const stopAdminAudio = () => {
+    stopSongCelebration();
+    setPlayingSongId(null);
+    setAudioNotice(null);
+  };
 
   const teamMembers = useMemo(() => {
     const counts: Record<TeamNumber, PlayerItem[]> = {
@@ -683,12 +759,13 @@ function GuessSongAdminSection({
             <button
               type="button"
               disabled={busy}
-              onClick={() =>
-                onAdminAction({
+              onClick={() => {
+                stopAdminAudio();
+                void onAdminAction({
                   action: "GUESS_SONG_ACTION",
                   subAction: "RESET_SCORES",
-                })
-              }
+                });
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E] disabled:opacity-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -780,13 +857,14 @@ function GuessSongAdminSection({
             <button
               type="button"
               disabled={busy || guessSong.currentSongIndex <= 0}
-              onClick={() =>
-                onAdminAction({
+              onClick={() => {
+                stopAdminAudio();
+                void onAdminAction({
                   action: "GUESS_SONG_ACTION",
                   subAction: "SELECT_SONG",
                   songIndex: Math.max(0, guessSong.currentSongIndex - 1),
-                })
-              }
+                });
+              }}
               aria-label="Canción anterior"
               className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
             >
@@ -798,16 +876,17 @@ function GuessSongAdminSection({
                 busy ||
                 guessSong.currentSongIndex >= guessSong.songs.length - 1
               }
-              onClick={() =>
-                onAdminAction({
+              onClick={() => {
+                stopAdminAudio();
+                void onAdminAction({
                   action: "GUESS_SONG_ACTION",
                   subAction: "SELECT_SONG",
                   songIndex: Math.min(
                     guessSong.songs.length - 1,
                     guessSong.currentSongIndex + 1
                   ),
-                })
-              }
+                });
+              }}
               aria-label="Siguiente canción"
               className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
             >
@@ -825,13 +904,14 @@ function GuessSongAdminSection({
                 key={song.id}
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  onAdminAction({
+                onClick={() => {
+                  stopAdminAudio();
+                  void onAdminAction({
                     action: "GUESS_SONG_ACTION",
                     subAction: "SELECT_SONG",
                     songIndex: idx,
-                  })
-                }
+                  });
+                }}
                 title={`Canción #${idx + 1}: ${song.title}`}
                 className={cn(
                   "flex h-9 items-center justify-center rounded-xl border font-display text-xs font-bold tabular-nums transition",
@@ -913,13 +993,14 @@ function GuessSongAdminSection({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  onAdminAction({
+                onClick={() => {
+                  stopAdminAudio();
+                  void onAdminAction({
                     action: "GUESS_SONG_ACTION",
                     subAction: "OPEN_BUZZ",
                     songIndex: guessSong.currentSongIndex,
-                  })
-                }
+                  });
+                }}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
               >
                 <Hand className="h-4 w-4" />
@@ -929,12 +1010,13 @@ function GuessSongAdminSection({
               <button
                 type="button"
                 disabled={busy || guessSong.status === "REVEALED"}
-                onClick={() =>
-                  onAdminAction({
+                onClick={() => {
+                  triggerAdminAudio(currentSong);
+                  void onAdminAction({
                     action: "GUESS_SONG_ACTION",
                     subAction: "REVEAL_SONG",
-                  })
-                }
+                  });
+                }}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#022C70] px-5 py-2.5 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#1D4ED8] disabled:opacity-50"
               >
                 <Eye className="h-4 w-4" />
@@ -944,29 +1026,45 @@ function GuessSongAdminSection({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  onAdminAction({
+                onClick={() => {
+                  triggerAdminAudio(currentSong);
+                  void onAdminAction({
                     action: "GUESS_SONG_ACTION",
                     subAction: "PLAY_AUDIO_CUE",
                     songIndex: guessSong.currentSongIndex,
-                  })
-                }
-                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 font-display text-xs font-bold text-[#022C70] transition hover:bg-blue-100 disabled:opacity-50"
+                  });
+                }}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 font-display text-xs font-bold transition disabled:opacity-50",
+                  playingSongId === currentSong.id
+                    ? "border-[#1D4ED8] bg-blue-100 text-[#022C70] ring-2 ring-[#1D4ED8]/20"
+                    : "border-blue-200 bg-blue-50 text-[#022C70] hover:bg-blue-100"
+                )}
               >
-                <Volume2 className="h-4 w-4 text-[#1D4ED8]" />
-                Probar / Reproducir Coro en Todos
+                {playingSongId === currentSong.id ? (
+                  <>
+                    <AdminAudioEqualizer />
+                    <span>Reproduciendo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-4 w-4 text-[#1D4ED8]" />
+                    <span>Probar / Reproducir Coro en Todos</span>
+                  </>
+                )}
               </button>
 
-              {guessSong.audioCueSongId && (
+              {(playingSongId !== null || Boolean(guessSong.audioCueSongId)) && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() =>
-                    onAdminAction({
+                  onClick={() => {
+                    stopAdminAudio();
+                    void onAdminAction({
                       action: "GUESS_SONG_ACTION",
                       subAction: "STOP_AUDIO_CUE",
-                    })
-                  }
+                    });
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 font-display text-xs font-bold text-[#C8102E] transition hover:bg-red-100 disabled:opacity-50"
                 >
                   <Square className="h-3.5 w-3.5 fill-current" />
@@ -979,13 +1077,14 @@ function GuessSongAdminSection({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      onAdminAction({
+                    onClick={() => {
+                      stopAdminAudio();
+                      void onAdminAction({
                         action: "GUESS_SONG_ACTION",
                         subAction: "SELECT_SONG",
                         songIndex: guessSong.currentSongIndex + 1,
-                      })
-                    }
+                      });
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-display text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                   >
                     Siguiente Canción
@@ -993,6 +1092,19 @@ function GuessSongAdminSection({
                   </button>
                 )}
             </div>
+
+            {audioNotice && (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <span>{audioNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setAudioNotice(null)}
+                  className="shrink-0 font-bold text-amber-700 hover:text-amber-950"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -1085,14 +1197,15 @@ function GuessSongAdminSection({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      onAdminAction({
+                    onClick={() => {
+                      if (currentSong) triggerAdminAudio(currentSong);
+                      void onAdminAction({
                         action: "GUESS_SONG_ACTION",
                         subAction: "MARK_CORRECT",
                         teamNumber: activeSpeaker.teamNumber,
                         delta: 100,
-                      })
-                    }
+                      });
+                    }}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-display text-xs font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4 stroke-[3]" />

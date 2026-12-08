@@ -10,10 +10,13 @@ export type CelebrationPlaybackMode = "mp3" | "synth";
 
 export interface PlaySongCelebrationOptions {
   muted?: boolean;
+  /** Bypasses global mute state (used in Control Admin so the operator always hears audio) */
+  forceUnmute?: boolean;
   maxDurationMs?: number;
   onStart?: (mode: CelebrationPlaybackMode) => void;
   onEnd?: () => void;
-  onBlocked?: () => void;
+  onBlocked?: (reason: string) => void;
+  onError?: (reason: string) => void;
 }
 
 // ============================================================================
@@ -401,7 +404,7 @@ const ARRANGEMENTS: Record<number, SongArrangement> = {
 // Shared Runtime State (MP3 Element + Web Audio Polyphonic Synth)
 // ============================================================================
 
-let sharedAudioEl: HTMLAudioElement | null = null;
+let currentAudio: HTMLAudioElement | null = null;
 let sharedAudioCtx: AudioContext | null = null;
 let activeMasterGain: GainNode | null = null;
 let audioUnlocked = false;
@@ -428,16 +431,6 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-function getAudioElement(): HTMLAudioElement | null {
-  if (typeof window === "undefined") return null;
-  if (!sharedAudioEl) {
-    const el = new Audio();
-    el.preload = "auto";
-    sharedAudioEl = el;
-  }
-  return sharedAudioEl;
-}
-
 /**
  * Unlocks BOTH HTMLAudioElement and Web Audio AudioContext on the first user
  * gesture (touch/click) so synchronized celebration music plays seamlessly on
@@ -452,28 +445,21 @@ export function unlockSongAudio(): void {
     ctx.resume().catch(() => {});
   }
 
-  // 2. Unlock HTMLAudioElement once silently
-  if (!audioUnlocked) {
-    const el = getAudioElement();
-    if (el && el.paused) {
-      try {
-        el.muted = true;
-        el.volume = 0;
-        el.src = SILENT_WAV_DATA_URI;
-        const p = el.play();
-        if (p && typeof p.then === "function") {
-          p.then(() => {
-            el.pause();
-            el.currentTime = 0;
-            el.muted = currentMuted;
-            audioUnlocked = true;
-          }).catch(() => {
-            el.muted = currentMuted;
-          });
-        }
-      } catch {
-        // Ignore
+  // 2. Unlock HTMLAudioElement once silently (without disrupting active audio)
+  if (!audioUnlocked && !currentAudio) {
+    try {
+      const unlockEl = new Audio(SILENT_WAV_DATA_URI);
+      unlockEl.muted = true;
+      unlockEl.volume = 0;
+      const p = unlockEl.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          unlockEl.pause();
+          audioUnlocked = true;
+        }).catch(() => {});
       }
+    } catch {
+      // Ignore
     }
   }
 }
@@ -481,9 +467,8 @@ export function unlockSongAudio(): void {
 export function setSongCelebrationMuted(muted: boolean): void {
   currentMuted = muted;
 
-  const el = getAudioElement();
-  if (el) {
-    el.muted = muted;
+  if (currentAudio) {
+    currentAudio.muted = muted;
   }
 
   if (activeMasterGain && sharedAudioCtx) {
@@ -512,16 +497,17 @@ export function stopSongCelebration(): void {
   playbackToken += 1;
   clearTimers();
 
-  const el = getAudioElement();
-  if (el) {
+  if (currentAudio) {
     try {
-      el.onerror = null;
-      el.onended = null;
-      el.pause();
-      el.currentTime = 0;
+      currentAudio.onerror = null;
+      currentAudio.onended = null;
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+      currentAudio.src = "";
     } catch {
       // Ignore
     }
+    currentAudio = null;
   }
 
   if (activeMasterGain && sharedAudioCtx) {
@@ -686,12 +672,15 @@ function scheduleShakerHit(
 function startSynthArrangement(
   songId: number,
   token: number,
-  options?: PlaySongCelebrationOptions
+  options?: PlaySongCelebrationOptions,
+  mutedOverride?: boolean
 ): boolean {
   const ctx = getAudioContext();
   if (!ctx) return false;
 
   const arrangement = ARRANGEMENTS[songId] ?? ARRANGEMENTS[9];
+  const isMutedNow =
+    typeof mutedOverride === "boolean" ? mutedOverride : currentMuted;
 
   const beginScheduling = () => {
     if (token !== playbackToken) return;
@@ -703,7 +692,7 @@ function startSynthArrangement(
     compressor.connect(ctx.destination);
 
     const masterGain = ctx.createGain();
-    const targetVol = currentMuted ? 0 : 0.72;
+    const targetVol = isMutedNow ? 0 : 0.72;
     masterGain.gain.setValueAtTime(0.0001, now);
     masterGain.gain.linearRampToValueAtTime(
       Math.max(0.0001, targetVol),
@@ -774,7 +763,9 @@ function startSynthArrangement(
       })
       .catch(() => {
         if (token !== playbackToken) return;
-        options?.onBlocked?.();
+        options?.onBlocked?.(
+          "El navegador bloqueó el audio automático. Haz clic nuevamente para activar el sonido."
+        );
       });
   } else {
     beginScheduling();
@@ -827,11 +818,13 @@ export function preloadSongAudio(songId: number, audioUrl?: string): void {
 }
 
 /**
- * Plays a song celebration across `/proyector` or connected player phones:
- * 1. Prioritizes the real optimized MP3 (from RAM preloaded Blob URL for 0 ms
- *    latency, or directly from `/canciones-audio/<id>.mp3?v=2`).
- * 2. Only falls back to the Web Audio API polyphonic holiday synthesizer if
- *    the MP3 is missing or fails to load over the network.
+ * Plays a song celebration across Control Admin, `/proyector`, or connected phones:
+ * 1. Creates a fresh `HTMLAudioElement` (`new Audio(src)`) and invokes `audio.play()`
+ *    SYNCHRONOUSLY inside the current click/event turn (preserving browser user gesture).
+ * 2. When `forceUnmute: true` is passed (Control Admin), ignores global mute so the
+ *    operator always hears playback immediately.
+ * 3. If the MP3 fails or returns 404, logs a clear `console.warn` and seamlessly falls
+ *    back to the Web Audio API polyphonic holiday synthesizer (`ctx.resume()` first).
  */
 export async function playSongCelebration(
   songId: number,
@@ -843,8 +836,22 @@ export async function playSongCelebration(
   stopSongCelebration();
   const token = playbackToken;
 
-  if (typeof options?.muted === "boolean") {
+  const effectiveMuted = options?.forceUnmute
+    ? false
+    : typeof options?.muted === "boolean"
+      ? options.muted
+      : currentMuted;
+
+  if (options?.forceUnmute) {
+    currentMuted = false;
+  } else if (typeof options?.muted === "boolean") {
     currentMuted = options.muted;
+  }
+
+  // Synchronously resume AudioContext inside user gesture in case synth fallback is needed
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
   }
 
   const song = getSongById(songId);
@@ -853,76 +860,95 @@ export async function playSongCelebration(
   const preloadedSrc = preloadedBlobUrls.get(songId);
 
   if (!preloadedSrc && mp3FailedSet.has(resolvedUrl)) {
-    startSynthArrangement(songId, token, options);
-    return;
-  }
-
-  const el = getAudioElement();
-  if (!el) {
-    startSynthArrangement(songId, token, options);
+    console.warn(
+      `[songSynth] MP3 no disponible previamente (${resolvedUrl}), usando sintetizador Web Audio.`
+    );
+    startSynthArrangement(songId, token, options, effectiveMuted);
     return;
   }
 
   const maxDurationMs = options?.maxDurationMs ?? 16_000;
   const playSrc = preloadedSrc ?? resolvedUrl;
 
-  el.onerror = () => {
+  const audio = new Audio(playSrc);
+  audio.preload = "auto";
+  audio.volume = 1.0;
+  audio.muted = effectiveMuted;
+  currentAudio = audio;
+
+  const fallbackToSynth = (reason: string) => {
     if (token !== playbackToken) return;
+    console.warn(`[songSynth] ${reason} -> activando sintetizador Web Audio.`);
+    if (currentAudio === audio) {
+      try {
+        audio.onerror = null;
+        audio.onended = null;
+        audio.pause();
+      } catch {
+        // Ignore
+      }
+      currentAudio = null;
+    }
     if (!preloadedSrc) {
       mp3FailedSet.add(resolvedUrl);
     }
-    startSynthArrangement(songId, token, options);
+    options?.onError?.(reason);
+    startSynthArrangement(songId, token, options, effectiveMuted);
   };
 
-  el.onended = () => {
+  audio.onerror = () => {
+    const code = audio.error?.code;
+    const msg = audio.error?.message || `código ${code ?? "desconocido"}`;
+    fallbackToSynth(`Error cargando MP3 (${resolvedUrl}): ${msg}`);
+  };
+
+  audio.onended = () => {
     if (token !== playbackToken) return;
     stopSongCelebration();
     options?.onEnd?.();
   };
 
   try {
-    el.pause();
-    el.src = playSrc;
-    el.currentTime = 0;
-    el.muted = currentMuted;
-    // Clips already include mastered 0.35s fade-in and 1.2s fade-out
-    el.volume = 1;
+    // Synchronous .play() inside the exact click turn to satisfy Chrome/Safari autoplay policies
+    await audio.play();
 
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.then === "function") {
-      playPromise
-        .then(() => {
-          if (token !== playbackToken) {
-            el.pause();
-            return;
-          }
-          audioUnlocked = true;
-          options?.onStart?.("mp3");
-
-          const stopId = window.setTimeout(() => {
-            if (token !== playbackToken) return;
-            stopSongCelebration();
-            options?.onEnd?.();
-          }, maxDurationMs);
-          activeTimers.push(stopId);
-        })
-        .catch((err: unknown) => {
-          if (token !== playbackToken) return;
-          const name =
-            err && typeof err === "object" && "name" in err
-              ? String((err as { name?: string }).name)
-              : "";
-          if (name === "NotAllowedError") {
-            options?.onBlocked?.();
-          } else {
-            if (!preloadedSrc) {
-              mp3FailedSet.add(resolvedUrl);
-            }
-            startSynthArrangement(songId, token, options);
-          }
-        });
+    if (token !== playbackToken) {
+      audio.pause();
+      return;
     }
-  } catch {
-    startSynthArrangement(songId, token, options);
+
+    audioUnlocked = true;
+    options?.onStart?.("mp3");
+
+    const stopId = window.setTimeout(() => {
+      if (token !== playbackToken) return;
+      stopSongCelebration();
+      options?.onEnd?.();
+    }, maxDurationMs);
+    activeTimers.push(stopId);
+  } catch (err: unknown) {
+    if (token !== playbackToken) return;
+    const errName =
+      err && typeof err === "object" && "name" in err
+        ? String((err as { name?: string }).name)
+        : "";
+    const errMsg =
+      err instanceof Error ? err.message : String(err ?? "Error desconocido");
+
+    if (errName === "NotAllowedError") {
+      console.warn(
+        `[songSynth] Autoplay bloqueado por el navegador para ${resolvedUrl}:`,
+        errMsg
+      );
+      if (currentAudio === audio) {
+        currentAudio = null;
+      }
+      options?.onBlocked?.(
+        "El navegador bloqueó el audio automático. Presiona nuevamente el botón para activar el sonido."
+      );
+      return;
+    }
+
+    fallbackToSynth(`Fallo al reproducir MP3 (${resolvedUrl}): ${errMsg}`);
   }
 }

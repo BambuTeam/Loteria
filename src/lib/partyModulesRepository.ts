@@ -190,6 +190,7 @@ export async function setActiveModule(
   if (activeModule !== "GUESS_SONG" && modules.guessSong.audioCueSongId) {
     modules.guessSong = {
       ...modules.guessSong,
+      audioStartedAt: null,
       audioCueSongId: null,
       audioCueAtMs: null,
       audioStoppedAtMs: Date.now(),
@@ -530,6 +531,7 @@ export async function runGuessSongAdminAction(params: {
       guessSong.openedAt = null;
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
+      guessSong.audioStartedAt = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
@@ -552,6 +554,7 @@ export async function runGuessSongAdminAction(params: {
       guessSong.openedAt = now;
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
+      guessSong.audioStartedAt = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
@@ -568,6 +571,7 @@ export async function runGuessSongAdminAction(params: {
       if (currentSong) {
         guessSong.revealedSongId = currentSong.id;
         guessSong.revealedAtMs = now;
+        guessSong.audioStartedAt = now;
         guessSong.audioCueSongId = currentSong.id;
         guessSong.audioCueAtMs = now;
       }
@@ -591,6 +595,7 @@ export async function runGuessSongAdminAction(params: {
       if (currentSong) {
         guessSong.revealedSongId = currentSong.id;
         guessSong.revealedAtMs = now;
+        guessSong.audioStartedAt = now;
         guessSong.audioCueSongId = currentSong.id;
         guessSong.audioCueAtMs = now;
       }
@@ -627,12 +632,14 @@ export async function runGuessSongAdminAction(params: {
           : guessSong.currentSongIndex;
       const targetSong = guessSong.songs[idx];
       if (!targetSong) throw new Error("Canción no encontrada.");
+      guessSong.audioStartedAt = now;
       guessSong.audioCueSongId = targetSong.id;
       guessSong.audioCueAtMs = now;
       break;
     }
 
     case "STOP_AUDIO_CUE": {
+      guessSong.audioStartedAt = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
@@ -658,6 +665,7 @@ export async function runGuessSongAdminAction(params: {
       guessSong.openedAt = null;
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
+      guessSong.audioStartedAt = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
@@ -747,6 +755,7 @@ export async function submitWrittenSongGuess(params: {
     guessSong.status = "REVEALED";
     guessSong.revealedSongId = currentSong.id;
     guessSong.revealedAtMs = now;
+    guessSong.audioStartedAt = now;
     guessSong.audioCueSongId = currentSong.id;
     guessSong.audioCueAtMs = now;
   }

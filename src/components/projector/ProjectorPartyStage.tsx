@@ -416,6 +416,7 @@ function GuessSongProjectorView({
     guessSong.audioCueSongId ??
     (guessSong.status === "REVEALED" ? guessSong.revealedSongId : null);
   const effectiveAudioTriggerAtMs =
+    guessSong.audioStartedAt ??
     guessSong.audioCueAtMs ??
     (guessSong.status === "REVEALED" ? guessSong.revealedAtMs : null);
 
