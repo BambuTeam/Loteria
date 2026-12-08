@@ -745,6 +745,7 @@ export async function getGameState(
       currentCardId: resolvedMeta.currentCardId ?? null,
       winners: resolvedMeta.winners ?? {},
       qrVisible: resolvedMeta.qrVisible !== false,
+      projectorFocusMode: resolvedMeta.projectorFocusMode !== false,
       activeModule: normalizeActiveModule(resolvedMeta.activeModule),
       modules: normalizedModules,
       createdAt: resolvedMeta.createdAt,
@@ -890,6 +891,7 @@ export async function createOrResetGame(params: {
       keepPlayers && existingMeta ? existingMeta.nextCartonNumber : 1,
     winners: {},
     qrVisible: existingMeta?.qrVisible !== false,
+    projectorFocusMode: existingMeta?.projectorFocusMode !== false,
     activeModule: normalizeActiveModule(existingMeta?.activeModule),
     modules: normalizePartyModules(existingMeta?.modules),
     createdAt: existingMeta?.createdAt ?? now,
@@ -1207,6 +1209,53 @@ export async function setGameQrVisible(
 }
 
 /**
+ * TOGGLE_PROJECTOR_FOCUS_MODE:
+ * Persists `projectorFocusMode` in `GAME#${gameId} | SK: METADATA` so `/proyector`
+ * and `/control-admin` stay synchronized when expanding or showing the side panels.
+ */
+export async function setGameProjectorFocusMode(
+  gameId: string,
+  projectorFocusMode: boolean,
+  options?: { includeAdminFields?: boolean }
+): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(gameId);
+  if (!cleanId) throw new Error("El ID de partida (gameId) es obligatorio.");
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+  const value = Boolean(projectorFocusMode);
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+        UpdateExpression:
+          "SET projectorFocusMode = :focus, updatedAt = :now",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":focus": value,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    const meta = getMemTable().get(pk)?.get("METADATA") as
+      | GameMetadataItem
+      | undefined;
+    if (!meta) throw new Error("La partida no existe.");
+    getMemPartition(pk).set("METADATA", {
+      ...meta,
+      projectorFocusMode: value,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId, options);
+}
+
+/**
  * SET_ROUND_NUMBER (Admin):
  * Manually sets `roundNumber` on `GAME#${gameId} | SK: METADATA`.
  */
@@ -1316,6 +1365,7 @@ export async function hardResetEvent(params: {
     nextCartonNumber: 1,
     winners: {},
     qrVisible: true,
+    projectorFocusMode: true,
     activeModule: "LOTERIA",
     modules: createDefaultPartyModules(),
     createdAt: now,

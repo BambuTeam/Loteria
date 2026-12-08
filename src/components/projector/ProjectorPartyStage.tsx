@@ -44,6 +44,7 @@ interface ProjectorPartyStageProps {
   players: PlayerItem[];
   brand: BrandAssets;
   soundEnabled: boolean;
+  isExpanded?: boolean;
 }
 
 export function ProjectorPartyStage({
@@ -52,12 +53,14 @@ export function ProjectorPartyStage({
   players,
   brand,
   soundEnabled,
+  isExpanded = true,
 }: ProjectorPartyStageProps) {
   if (activeModule === "TRIVIA") {
     return (
       <TriviaProjectorView
         modules={modules}
         playersCount={players.length}
+        isExpanded={isExpanded}
       />
     );
   }
@@ -67,6 +70,7 @@ export function ProjectorPartyStage({
         modules={modules}
         players={players}
         soundEnabled={soundEnabled}
+        isExpanded={isExpanded}
       />
     );
   }
@@ -76,6 +80,7 @@ export function ProjectorPartyStage({
       players={players}
       brand={brand}
       soundEnabled={soundEnabled}
+      isExpanded={isExpanded}
     />
   );
 }
@@ -87,9 +92,11 @@ export function ProjectorPartyStage({
 function TriviaProjectorView({
   modules,
   playersCount,
+  isExpanded,
 }: {
   modules: PartyModulesState;
   playersCount: number;
+  isExpanded: boolean;
 }) {
   const { trivia } = modules;
   const question = trivia.questions[trivia.currentQuestionIndex] ?? null;
@@ -132,23 +139,26 @@ function TriviaProjectorView({
         key="trivia-leaderboard"
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative z-10 flex w-full max-w-3xl flex-col items-center"
+        className={cn(
+          "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-center",
+          isExpanded ? "max-w-4xl" : "max-w-3xl"
+        )}
       >
-        <div className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/60 bg-amber-50/70 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-[#022C70]">
+        <div className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/60 bg-amber-50/70 px-4 py-1 text-xs font-bold uppercase tracking-[0.14em] text-[#022C70]">
           <Trophy className="h-4 w-4 text-[#D4AF37]" />
           Podio Top 5 · Trivia en Vivo
         </div>
 
-        <h1 className="mt-4 font-display text-4xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
+        <h1 className="mt-2.5 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
           Tabla de Posiciones
         </h1>
 
         {top5.length === 0 ? (
-          <p className="mt-8 text-lg text-slate-400">
+          <p className="mt-6 text-lg text-slate-400">
             Aún no hay puntajes registrados.
           </p>
         ) : (
-          <div className="mt-8 w-full space-y-3">
+          <div className="mt-5 w-full space-y-2.5 xl:mt-7 xl:space-y-3">
             {top5.map((entry, idx) => {
               const barPct = Math.max(18, Math.round((entry.points / maxPoints) * 100));
               return (
@@ -158,7 +168,7 @@ function TriviaProjectorView({
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: idx * 0.08 }}
                   className={cn(
-                    "relative overflow-hidden rounded-2xl border p-4 shadow-soft",
+                    "relative overflow-hidden rounded-2xl border px-4 py-3 shadow-soft xl:p-4",
                     idx === 0
                       ? "border-[#D4AF37] bg-amber-50/40"
                       : "border-slate-200 bg-[#F8FAFC]"
@@ -174,19 +184,19 @@ function TriviaProjectorView({
                     )}
                   />
                   <div className="relative flex items-center justify-between gap-4">
-                    <div className="flex min-w-0 items-center gap-4">
+                    <div className="flex min-w-0 items-center gap-3.5">
                       <span
                         className={cn(
-                          "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-extrabold tabular-nums",
+                          "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-base font-extrabold tabular-nums xl:h-11 xl:w-11 xl:text-lg",
                           idx === 0
                             ? "bg-[#022C70] text-[#F3D57C]"
-                            : "bg-white border border-slate-200 text-slate-700"
+                            : "border border-slate-200 bg-white text-slate-700"
                         )}
                       >
                         #{idx + 1}
                       </span>
                       <div className="min-w-0 text-left">
-                        <p className="truncate font-display text-xl font-bold tracking-[-0.02em] text-slate-900 xl:text-2xl">
+                        <p className="truncate font-display text-lg font-bold tracking-[-0.02em] text-slate-900 xl:text-2xl">
                           {entry.playerName}
                         </p>
                         <p className="text-xs font-medium text-slate-500">
@@ -196,7 +206,7 @@ function TriviaProjectorView({
                       </div>
                     </div>
 
-                    <span className="shrink-0 font-display text-2xl font-extrabold tabular-nums text-[#022C70] xl:text-3xl">
+                    <span className="shrink-0 font-display text-xl font-extrabold tabular-nums text-[#022C70] xl:text-3xl">
                       {entry.points} <span className="text-sm font-semibold text-slate-400">pts</span>
                     </span>
                   </div>
@@ -215,19 +225,24 @@ function TriviaProjectorView({
         key="trivia-idle"
         initial={{ opacity: 0, scale: 0.97 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="relative z-10 flex max-w-2xl flex-col items-center text-center"
+        className="relative z-10 mx-auto flex h-full max-w-3xl flex-col items-center justify-center text-center"
       >
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 text-[#1D4ED8]">
           <HelpCircle className="h-8 w-8" />
         </div>
-        <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#1D4ED8]">
+        <p className="mt-5 text-xs font-semibold uppercase tracking-[0.16em] text-[#1D4ED8]">
           Pregunta {trivia.currentQuestionIndex + 1} de {trivia.questions.length}
           {question?.category ? ` · ${question.category}` : ""}
         </p>
-        <h1 className="mt-2 font-display text-4xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
+        <h1
+          className={cn(
+            "mt-2 font-display font-extrabold tracking-[-0.03em] text-slate-900",
+            isExpanded ? "text-4xl xl:text-6xl" : "text-4xl xl:text-5xl"
+          )}
+        >
           Trivia Corporativa Lista
         </h1>
-        <p className="mt-3 text-lg text-slate-500">
+        <p className="mt-3 text-lg text-slate-500 xl:text-xl">
           Prepara tu celular. Responde rápido para ganar hasta 1,000 puntos por pregunta.
         </p>
       </motion.div>
@@ -241,55 +256,69 @@ function TriviaProjectorView({
       key={`trivia-q-${question.id}-${trivia.status}`}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="relative z-10 flex w-full max-w-4xl flex-col"
+      className={cn(
+        "relative z-10 mx-auto flex h-full w-full flex-col justify-between gap-4 py-1",
+        isExpanded ? "max-w-6xl" : "max-w-4xl"
+      )}
     >
-      {/* Meta Row: Category + Timer + Answers Counter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">
-          Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length} ·{" "}
-          {question.category || "General"}
-        </span>
-
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 font-display text-xs font-bold tabular-nums text-[#1D4ED8]">
-            <Users className="h-3.5 w-3.5" />
-            {answers.length} / {playersCount} respuestas
+      {/* Top Meta Row + Countdown Progress Bar */}
+      <div className="shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+            Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length} ·{" "}
+            {question.category || "Cultura Tritech"}
           </span>
 
-          {!isReveal && (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 font-display text-sm font-extrabold tabular-nums text-white",
-                secondsLeft <= 5 ? "bg-[#C8102E]" : "bg-[#022C70]"
-              )}
-            >
-              <Clock className="h-4 w-4" />
-              {secondsLeft}s
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 font-display text-xs font-bold tabular-nums text-[#1D4ED8]">
+              <Users className="h-3.5 w-3.5" />
+              {answers.length} / {playersCount} respuestas
             </span>
-          )}
+
+            {!isReveal && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 font-display text-sm font-extrabold tabular-nums text-white",
+                  secondsLeft <= 5 ? "bg-[#C8102E]" : "bg-[#022C70]"
+                )}
+              >
+                <Clock className="h-4 w-4" />
+                {secondsLeft}s
+              </span>
+            )}
+          </div>
         </div>
+
+        {/* Fluid Countdown Progress Bar */}
+        {!isReveal && (
+          <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className={cn(
+                "h-full rounded-full transition-[width] duration-75",
+                secondsLeft <= 5 ? "bg-[#C8102E]" : "bg-[#1D4ED8]"
+              )}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Fluid Countdown Progress Bar */}
-      {!isReveal && (
-        <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-          <div
-            className={cn(
-              "h-full rounded-full transition-[width] duration-75",
-              secondsLeft <= 5 ? "bg-[#C8102E]" : "bg-[#1D4ED8]"
-            )}
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-      )}
-
       {/* Giant Editorial Question */}
-      <h1 className="mt-6 text-center font-display text-3xl font-extrabold tracking-[-0.03em] leading-[1.1] text-slate-900 sm:text-4xl xl:text-5xl">
-        {question.question}
-      </h1>
+      <div className="flex flex-1 items-center justify-center px-2">
+        <h1
+          className={cn(
+            "text-center font-display font-extrabold tracking-[-0.03em] leading-[1.12] text-slate-900",
+            isExpanded
+              ? "text-3xl sm:text-4xl xl:text-5xl 2xl:text-6xl"
+              : "text-2xl sm:text-3xl xl:text-4xl"
+          )}
+        >
+          {question.question}
+        </h1>
+      </div>
 
       {/* 4 Option Cards (A, B, C, D) */}
-      <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:gap-4">
         {question.options.map((opt, idx) => {
           const isCorrect = idx === question.correctIndex;
           const voteCount = answers.filter((a) => a.optionIndex === idx).length;
@@ -308,7 +337,7 @@ function TriviaProjectorView({
               }
               transition={{ duration: 0.45 }}
               className={cn(
-                "relative flex items-center justify-between gap-4 overflow-hidden rounded-2xl border-2 p-5 transition-all",
+                "relative flex items-center justify-between gap-4 overflow-hidden rounded-2xl border-2 px-4 py-3.5 transition-all xl:p-5",
                 isReveal
                   ? isCorrect
                     ? "border-emerald-500 bg-emerald-50/70 shadow-card"
@@ -316,10 +345,10 @@ function TriviaProjectorView({
                   : "border-slate-200 bg-[#F8FAFC]"
               )}
             >
-              <div className="flex min-w-0 items-center gap-4">
+              <div className="flex min-w-0 items-center gap-3.5 xl:gap-4">
                 <span
                   className={cn(
-                    "flex h-12 w-12 shrink-0 items-center justify-center rounded-xl font-display text-xl font-extrabold shadow-sm",
+                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-extrabold shadow-sm xl:h-12 xl:w-12 xl:text-xl",
                     isReveal && isCorrect
                       ? "bg-emerald-600 text-white"
                       : OPTION_BADGE_COLORS[idx]
@@ -331,7 +360,14 @@ function TriviaProjectorView({
                     OPTION_LETTERS[idx]
                   )}
                 </span>
-                <span className="font-display text-lg font-bold tracking-[-0.01em] text-slate-900 xl:text-2xl">
+                <span
+                  className={cn(
+                    "font-display font-bold tracking-[-0.01em] text-slate-900",
+                    isExpanded
+                      ? "text-lg xl:text-2xl 2xl:text-3xl"
+                      : "text-base xl:text-xl"
+                  )}
+                >
                   {opt}
                 </span>
               </div>
@@ -401,10 +437,12 @@ function GuessSongProjectorView({
   modules,
   players,
   soundEnabled,
+  isExpanded,
 }: {
   modules: PartyModulesState;
   players: PlayerItem[];
   soundEnabled: boolean;
+  isExpanded: boolean;
 }) {
   const { guessSong } = modules;
   const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
@@ -461,9 +499,14 @@ function GuessSongProjectorView({
   ]);
 
   return (
-    <div className="relative z-10 flex w-full max-w-5xl flex-col items-center justify-between gap-5">
-      {/* Live 5-Team Scoreboard */}
-      <div className="grid w-full grid-cols-5 gap-2.5 sm:gap-3">
+    <div
+      className={cn(
+        "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-between gap-3 xl:gap-4",
+        isExpanded ? "max-w-7xl" : "max-w-5xl"
+      )}
+    >
+      {/* Live 5-Team Scoreboard — Always 100% visible, never clipped */}
+      <div className="grid w-full shrink-0 grid-cols-5 gap-2 sm:gap-2.5 xl:gap-3">
         {TEAM_NUMBERS.map((num) => {
           const theme = TEAM_THEMES[num];
           const score =
@@ -480,12 +523,12 @@ function GuessSongProjectorView({
               key={num}
               animate={
                 isSpeaking || isWinner
-                  ? { scale: 1.04, y: -2 }
+                  ? { scale: 1.03, y: -1 }
                   : { scale: 1, y: 0 }
               }
               transition={{ type: "spring", stiffness: 320, damping: 24 }}
               className={cn(
-                "relative overflow-hidden rounded-2xl border-2 px-3 py-2.5 text-center shadow-soft transition-colors",
+                "relative overflow-hidden rounded-2xl border-2 px-2.5 py-2 text-center shadow-soft transition-colors xl:px-3.5 xl:py-2.5",
                 isSpeaking || isWinner
                   ? `${theme.border} ${theme.softBg} ring-4 ${theme.ring}`
                   : "border-slate-200/90 bg-[#F8FAFC]"
@@ -493,15 +536,15 @@ function GuessSongProjectorView({
             >
               <div
                 className={cn(
-                  "mx-auto inline-flex items-center justify-center rounded-lg px-2.5 py-0.5 font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-white sm:text-xs",
+                  "mx-auto inline-flex items-center justify-center rounded-lg px-2 py-0.5 font-display text-[10px] font-extrabold uppercase tracking-[0.06em] text-white sm:text-xs",
                   theme.solidBg
                 )}
               >
                 Equipo #{num}
               </div>
-              <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900 xl:text-3xl">
+              <p className="mt-1 font-display text-xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900 sm:text-2xl xl:text-3xl">
                 {score}
-                <span className="ml-1 text-xs font-semibold text-slate-400">
+                <span className="ml-1 text-[11px] font-semibold text-slate-400">
                   pts
                 </span>
               </p>
@@ -514,9 +557,9 @@ function GuessSongProjectorView({
         })}
       </div>
 
-      {/* Main Giant Emoji Clue Card */}
-      <div className="w-full rounded-3xl border border-slate-200/90 bg-[#F8FAFC] px-6 py-7 text-center shadow-soft sm:px-10 sm:py-9">
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
+      {/* Main Giant Animated Sticker Clue Card — Flex-1 fits cleanly inside remaining height */}
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center rounded-3xl border border-slate-200/90 bg-[#F8FAFC] px-4 py-3 text-center shadow-soft sm:px-8 sm:py-4 xl:px-10 xl:py-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#022C70]">
             <Music className="h-3.5 w-3.5 text-[#1D4ED8]" />
             Canción #{guessSong.currentSongIndex + 1} de{" "}
@@ -541,7 +584,7 @@ function GuessSongProjectorView({
         </div>
 
         {/* Protagonist Panoramic (~3:1) WhatsApp-Style Animated Sticker Strip */}
-        <div className="mt-5 flex w-full items-center justify-center px-1 sm:px-3">
+        <div className="mt-3 flex min-h-0 w-full flex-1 items-center justify-center px-1 sm:px-3 xl:mt-4">
           {currentSong ? (
             <AnimatedSongSticker
               songId={currentSong.id}
@@ -555,6 +598,7 @@ function GuessSongProjectorView({
                     : guessSong.status
               }
               variant="projector"
+              expanded={isExpanded}
               alt={`Pista canción #${guessSong.currentSongIndex + 1}`}
             />
           ) : (
@@ -567,17 +611,17 @@ function GuessSongProjectorView({
           {guessSong.status === "REVEALED" && currentSong ? (
             <motion.div
               key={`reveal-${currentSong.id}`}
-              initial={{ opacity: 0, y: 18, scale: 0.95 }}
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ type: "spring", stiffness: 280, damping: 24 }}
-              className="mt-7 rounded-2xl border-2 border-[#D4AF37]/70 bg-white px-6 py-5 shadow-card"
+              className="mt-3 w-full max-w-3xl shrink-0 rounded-2xl border-2 border-[#D4AF37]/70 bg-white px-5 py-3 shadow-card xl:mt-4 xl:px-7 xl:py-4"
             >
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 {guessSong.winnerTeam && (
                   <span
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1 font-display text-xs font-extrabold uppercase tracking-[0.12em] text-white",
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-0.5 font-display text-xs font-extrabold uppercase tracking-[0.12em] text-white",
                       TEAM_THEMES[guessSong.winnerTeam].solidBg
                     )}
                   >
@@ -587,7 +631,7 @@ function GuessSongProjectorView({
                 )}
 
                 {syncedAudio.isPlaying && (
-                  <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-[#022C70]">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-0.5 text-xs font-bold text-[#022C70]">
                     <AnimatedEqualizer active={!syncedAudio.isMuted} />
                     <span>
                       {syncedAudio.isMuted ? "Coro silenciado" : "Sonando coro"}
@@ -603,7 +647,7 @@ function GuessSongProjectorView({
                         ? syncedAudio.retryPlay
                         : syncedAudio.toggleMute
                     }
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-0.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                   >
                     {syncedAudio.needsUserTap ? (
                       <>
@@ -625,10 +669,10 @@ function GuessSongProjectorView({
                 )}
               </div>
 
-              <h2 className="mt-2.5 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+              <h2 className="mt-1.5 font-display text-2xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-3xl xl:text-4xl 2xl:text-5xl">
                 {currentSong.title}
               </h2>
-              <p className="mt-1.5 text-lg font-semibold text-slate-500 xl:text-xl">
+              <p className="mt-0.5 text-base font-semibold text-slate-500 xl:text-xl">
                 {currentSong.artist}
               </p>
             </motion.div>
@@ -638,16 +682,16 @@ function GuessSongProjectorView({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="mt-5 flex flex-col items-center gap-2.5"
+              className="mt-3 flex shrink-0 flex-col items-center gap-2 xl:mt-4"
             >
-              <p className="text-base font-medium text-slate-500 xl:text-lg">
+              <p className="text-sm font-medium text-slate-500 sm:text-base xl:text-lg">
                 {guessSong.status === "OPEN"
                   ? "¿La sabes? Presiona «¡Pedir la Palabra!» en tu celular y cántala, dila en voz alta o escríbela."
                   : "Obsérvala con tu equipo y prepárate para pedir la palabra."}
               </p>
 
               {(syncedAudio.isPlaying || syncedAudio.needsUserTap) && (
-                <div className="inline-flex items-center gap-2.5 rounded-full border border-blue-200 bg-white px-4 py-1.5 shadow-sm">
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-blue-200 bg-white px-4 py-1 shadow-sm">
                   <AnimatedEqualizer
                     active={syncedAudio.isPlaying && !syncedAudio.isMuted}
                   />
@@ -681,29 +725,29 @@ function GuessSongProjectorView({
       </div>
 
       {/* Real-time Highlight Banner: Who Has the Floor */}
-      <div className="min-h-[82px] w-full">
+      <div className="w-full shrink-0 min-h-[58px] xl:min-h-[72px]">
         <AnimatePresence mode="wait">
           {guessSong.status === "OPEN" && activeSpeaker ? (
             <motion.div
               key={`speaker-${activeSpeaker.teamNumber}-${activeSpeaker.playerId}`}
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ type: "spring", stiffness: 320, damping: 24 }}
               className={cn(
-                "flex flex-wrap items-center justify-between gap-4 rounded-2xl px-6 py-4 text-white shadow-card",
+                "flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3 text-white shadow-card xl:px-6 xl:py-3.5",
                 TEAM_THEMES[activeSpeaker.teamNumber].solidBg
               )}
             >
-              <div className="flex items-center gap-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/20">
-                  <Hand className="h-6 w-6" />
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20 xl:h-11 xl:w-11">
+                  <Hand className="h-5 w-5 xl:h-6 xl:w-6" />
                 </span>
                 <div className="text-left">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/85">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/85">
                     Tiene la palabra
                   </p>
-                  <p className="font-display text-2xl font-extrabold tracking-[-0.02em] xl:text-3xl">
+                  <p className="font-display text-xl font-extrabold tracking-[-0.02em] xl:text-3xl">
                     EQUIPO #{activeSpeaker.teamNumber} ·{" "}
                     {activeSpeaker.playerName}
                   </p>
@@ -732,10 +776,10 @@ function GuessSongProjectorView({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex items-center justify-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-4 text-emerald-900"
+              className="flex items-center justify-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-3.5 text-emerald-900"
             >
               <span className="h-2.5 w-2.5 animate-ping rounded-full bg-emerald-600" />
-              <span className="font-display text-base font-bold">
+              <span className="font-display text-sm font-bold sm:text-base">
                 Micrófono abierto — ¡Primer equipo en pedir la palabra responde!
               </span>
             </motion.div>
@@ -755,11 +799,13 @@ function RaffleProjectorView({
   players,
   brand,
   soundEnabled,
+  isExpanded,
 }: {
   modules: PartyModulesState;
   players: PlayerItem[];
   brand: BrandAssets;
   soundEnabled: boolean;
+  isExpanded: boolean;
 }) {
   const { raffle } = modules;
   const [carouselName, setCarouselName] = useState<string>("");
@@ -827,7 +873,12 @@ function RaffleProjectorView({
   }, [raffle.status, raffle.spinId, soundEnabled]);
 
   return (
-    <div className="relative z-10 flex w-full max-w-3xl flex-col items-center text-center">
+    <div
+      className={cn(
+        "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-center text-center",
+        isExpanded ? "max-w-5xl" : "max-w-3xl"
+      )}
+    >
       <span className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/60 bg-amber-50/70 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#022C70]">
         <Gift className="h-4 w-4 text-[#C8102E]" />
         {raffle.prizeName}
@@ -847,7 +898,14 @@ function RaffleProjectorView({
               Sorteando entre {raffle.candidates.length || players.length} participantes...
             </p>
 
-            <div className="mt-5 flex h-44 w-full max-w-2xl items-center justify-center overflow-hidden rounded-3xl border-2 border-[#D4AF37]/65 bg-[#F8FAFC] px-6 shadow-inner">
+            <div
+              className={cn(
+                "mt-5 flex w-full items-center justify-center overflow-hidden rounded-3xl border-2 border-[#D4AF37]/65 bg-[#F8FAFC] px-6 shadow-inner",
+                isExpanded
+                  ? "h-44 max-w-3xl xl:h-52"
+                  : "h-40 max-w-2xl xl:h-44"
+              )}
+            >
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.div
                   key={`raf-slot-${step}`}

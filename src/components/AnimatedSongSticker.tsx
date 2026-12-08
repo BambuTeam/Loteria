@@ -13,6 +13,7 @@ interface AnimatedSongStickerProps {
   fallbackEmojis: string;
   status: StickerSongStatus;
   variant: StickerVariant;
+  expanded?: boolean;
   alt?: string;
   className?: string;
 }
@@ -39,6 +40,7 @@ export function AnimatedSongSticker({
   fallbackEmojis,
   status,
   variant,
+  expanded = false,
   alt,
   className,
 }: AnimatedSongStickerProps) {
@@ -55,7 +57,13 @@ export function AnimatedSongSticker({
 
   const containerSizeClass =
     variant === "projector"
-      ? "w-full max-w-4xl aspect-[3/1]"
+      ? expanded
+        ? isRevealed
+          ? "w-full max-w-4xl max-h-[24vh] aspect-[3/1]"
+          : "w-full max-w-5xl max-h-[38vh] aspect-[3/1]"
+        : isRevealed
+          ? "w-full max-w-3xl max-h-[22vh] aspect-[3/1]"
+          : "w-full max-w-4xl max-h-[34vh] aspect-[3/1]"
       : variant === "player"
         ? "w-full max-w-sm aspect-[3/1]"
         : "w-36 aspect-[3/1]";

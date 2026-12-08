@@ -258,6 +258,7 @@ export interface GameMetadataItem {
   nextCartonNumber: number;
   winners: Record<string, WinnerEntry>;
   qrVisible?: boolean;
+  projectorFocusMode?: boolean;
   activeModule?: ActiveModule;
   modules?: PartyModulesState;
   createdAt: number;
@@ -364,6 +365,7 @@ export interface GameStateResponse {
     currentCardId: string | null;
     winners: Record<string, WinnerEntry>;
     qrVisible: boolean;
+    projectorFocusMode: boolean;
     activeModule: ActiveModule;
     modules: PartyModulesState;
     createdAt: number;

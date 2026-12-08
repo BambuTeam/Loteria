@@ -8,6 +8,7 @@ import {
   hardResetEvent,
   removePlayerFromGame,
   resolvePlayerClaim,
+  setGameProjectorFocusMode,
   setGameQrVisible,
   setGameRoundNumber,
   setGameWinMode,
@@ -59,6 +60,7 @@ export async function POST(request: NextRequest) {
       winnerSk?: string;
       prizeDelivered?: boolean;
       qrVisible?: boolean;
+      projectorFocusMode?: boolean;
       prizeEligible?: boolean;
       roundNumber?: number;
       clearHistoricalWinners?: boolean;
@@ -226,6 +228,24 @@ export async function POST(request: NextRequest) {
           );
         }
         const state = await setGameQrVisible(gameId, body.qrVisible);
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "TOGGLE_PROJECTOR_FOCUS_MODE": {
+        if (!gameId || typeof body.projectorFocusMode !== "boolean") {
+          return NextResponse.json(
+            {
+              error:
+                "gameId y projectorFocusMode (boolean) son obligatorios.",
+            },
+            { status: 400 }
+          );
+        }
+        const state = await setGameProjectorFocusMode(
+          gameId,
+          body.projectorFocusMode,
+          { includeAdminFields: true }
+        );
         return NextResponse.json({ ok: true, state });
       }
 

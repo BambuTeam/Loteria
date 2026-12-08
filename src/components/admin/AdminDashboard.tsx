@@ -15,6 +15,8 @@ import {
   MicOff,
   MoreHorizontal,
   Music,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   PlayCircle,
   PlusCircle,
@@ -571,6 +573,28 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     }
   };
 
+  const handleToggleProjectorFocusMode = async () => {
+    if (!meta || actionBusy) return;
+    setActionError(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi({
+        action: "TOGGLE_PROJECTOR_FOCUS_MODE",
+        gameId,
+        projectorFocusMode: !meta.projectorFocusMode,
+      });
+      if (res.state) replaceData(res.state);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo cambiar el modo de escenario del proyector."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleSaveRoundNumber = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!meta || actionBusy) return;
@@ -887,6 +911,44 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
               <>
                 <button
                   type="button"
+                  disabled={actionBusy}
+                  onClick={handleToggleProjectorFocusMode}
+                  aria-pressed={meta.projectorFocusMode}
+                  title={
+                    meta.projectorFocusMode
+                      ? "Proyector: Escenario Expandido (activo — clic para mostrar paneles laterales)"
+                      : "Proyector: Paneles visibles (clic para activar Escenario Expandido)"
+                  }
+                  className={cn(
+                    "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition disabled:opacity-50",
+                    meta.projectorFocusMode
+                      ? "border-blue-200 bg-blue-50/70 text-[#022C70] hover:bg-blue-50"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                  )}
+                >
+                  {meta.projectorFocusMode ? (
+                    <PanelRightClose className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5 text-slate-500" />
+                  )}
+                  <span className="hidden xl:inline">
+                    Proyector: Escenario Expandido
+                  </span>
+                  <span className="hidden md:inline xl:hidden">Escenario</span>
+                  <span
+                    className={cn(
+                      "rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                      meta.projectorFocusMode
+                        ? "bg-[#1D4ED8] text-white"
+                        : "bg-slate-100 text-slate-500"
+                    )}
+                  >
+                    {meta.projectorFocusMode ? "ON" : "OFF"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setIsQrModalOpen(true)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
                 >
@@ -1001,6 +1063,34 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                         {soundEnabled ? "ON" : "OFF"}
                       </span>
                     </button>
+
+                    {meta && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={handleToggleProjectorFocusMode}
+                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {meta.projectorFocusMode ? (
+                            <PanelRightClose className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                          ) : (
+                            <PanelRightOpen className="h-3.5 w-3.5 text-slate-400" />
+                          )}
+                          Proyector: Escenario Expandido
+                        </span>
+                        <span
+                          className={cn(
+                            "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
+                            meta.projectorFocusMode
+                              ? "bg-blue-50 text-[#1D4ED8]"
+                              : "bg-slate-100 text-slate-500"
+                          )}
+                        >
+                          {meta.projectorFocusMode ? "ON" : "OFF"}
+                        </span>
+                      </button>
+                    )}
 
                     {meta && (
                       <>
