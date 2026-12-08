@@ -8,6 +8,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Wham!",
     aliases: ["last christmas", "navidad pasada"],
     audioUrl: "/audio/canciones/1.mp3",
+    stickerUrl: "/canciones-stickers/1.png",
   },
   {
     id: "2",
@@ -16,6 +17,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Villancico Tradicional",
     aliases: ["los peces en el rio", "peces en el rio"],
     audioUrl: "/audio/canciones/2.mp3",
+    stickerUrl: "/canciones-stickers/2.png",
   },
   {
     id: "3",
@@ -24,6 +26,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Hugo Blanco / Juanes",
     aliases: ["mi burrito sabanero", "burrito sabanero", "tuki tuki"],
     audioUrl: "/audio/canciones/3.mp3",
+    stickerUrl: "/canciones-stickers/3.png",
   },
   {
     id: "4",
@@ -32,6 +35,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Tony Camargo",
     aliases: ["el ano viejo", "ano viejo", "yo no olvido al ano viejo"],
     audioUrl: "/audio/canciones/4.mp3",
+    stickerUrl: "/canciones-stickers/4.png",
   },
   {
     id: "5",
@@ -43,6 +47,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
       "santa claus is coming to town",
     ],
     audioUrl: "/audio/canciones/5.mp3",
+    stickerUrl: "/canciones-stickers/5.png",
   },
   {
     id: "6",
@@ -51,6 +56,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Villancico Tradicional",
     aliases: ["campana sobre campana"],
     audioUrl: "/audio/canciones/6.mp3",
+    stickerUrl: "/canciones-stickers/6.png",
   },
   {
     id: "7",
@@ -59,6 +65,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Raphael",
     aliases: ["el tamborilero", "tamborilero", "rom pom pom"],
     audioUrl: "/audio/canciones/7.mp3",
+    stickerUrl: "/canciones-stickers/7.png",
   },
   {
     id: "8",
@@ -67,6 +74,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Villancico Tradicional",
     aliases: ["noche de paz"],
     audioUrl: "/audio/canciones/8.mp3",
+    stickerUrl: "/canciones-stickers/8.png",
   },
   {
     id: "9",
@@ -75,6 +83,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "José Feliciano",
     aliases: ["feliz navidad"],
     audioUrl: "/audio/canciones/9.mp3",
+    stickerUrl: "/canciones-stickers/9.png",
   },
   {
     id: "10",
@@ -83,6 +92,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Mecano",
     aliases: ["un ano mas"],
     audioUrl: "/audio/canciones/10.mp3",
+    stickerUrl: "/canciones-stickers/10.png",
   },
   {
     id: "11",
@@ -91,6 +101,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Luis Miguel",
     aliases: ["blanca navidad", "white christmas"],
     audioUrl: "/audio/canciones/11.mp3",
+    stickerUrl: "/canciones-stickers/11.png",
   },
   {
     id: "12",
@@ -99,6 +110,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Luis Aguilé",
     aliases: ["ven a mi casa esta navidad", "ven a mi casa"],
     audioUrl: "/audio/canciones/12.mp3",
+    stickerUrl: "/canciones-stickers/12.png",
   },
 ] as const;
 

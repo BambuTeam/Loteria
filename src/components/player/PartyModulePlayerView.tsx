@@ -20,6 +20,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
 import { ConnectionBadge, type PollingStatus } from "@/components/ConnectionBadge";
 import {
   unlockSynchronizedAudio,
@@ -803,15 +804,21 @@ function GuessSongPlayerControl({
       {/* Main Song & Giant Tactile "Pedir la Palabra" Card */}
       <div className="flex flex-col items-center rounded-3xl border border-slate-200 bg-white px-5 py-6 text-center shadow-card">
         {currentSong && (
-          <div className="mb-5 w-full rounded-2xl border border-slate-100 bg-[#F8FAFC] px-4 py-3">
+          <div className="mb-4 flex w-full flex-col items-center rounded-2xl border border-slate-100 bg-[#F8FAFC] px-4 py-3.5">
             <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
               <Music className="h-3 w-3 text-[#1D4ED8]" />
               Canción #{guessSong.currentSongIndex + 1} de{" "}
               {guessSong.songs.length}
             </p>
-            <p className="mt-1.5 text-3xl tracking-wider">
-              {currentSong.emojis}
-            </p>
+            <div className="mt-2 flex min-h-[144px] items-center justify-center">
+              <AnimatedSongSticker
+                src={currentSong.stickerUrl}
+                fallbackEmojis={currentSong.emojis}
+                isRevealed={guessSong.status === "REVEALED"}
+                alt={`Pista canción #${guessSong.currentSongIndex + 1}`}
+                size="mobile"
+              />
+            </div>
           </div>
         )}
 

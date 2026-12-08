@@ -98,6 +98,7 @@ export interface GuessSongItem {
   artist: string;
   aliases: string[];
   audioUrl: string;
+  stickerUrl: string;
 }
 
 export interface GuessSongBuzzEntry {

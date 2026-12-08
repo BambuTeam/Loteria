@@ -433,9 +433,11 @@ export async function submitTriviaAnswer(params: {
 
 /**
  * ASSIGN_TEAMS (Admin):
- * Randomly shuffles all connected players in `GAME#${gameId}` and assigns them
- * evenly into teams 1..5 (`1, 2, 3, 4, 5, 1, 2...`), persisting `teamNumber`
- * on each `PLAYER#${playerId}` item in DynamoDB.
+ * Group game rule: includes ALL connected players without exception (regardless of
+ * `prizeEligible`), shuffles randomly, and assigns them evenly into teams 1..5
+ * (`1, 2, 3, 4, 5, 1, 2...`), persisting `teamNumber` on each `PLAYER#${playerId}`.
+ * Any team member who answers correctly in GUESS_SONG earns +100 pts normally for
+ * their team and can win the group game alongside their teammates.
  */
 export async function assignTeamsToPlayers(
   gameId: string

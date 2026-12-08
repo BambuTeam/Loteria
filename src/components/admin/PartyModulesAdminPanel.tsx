@@ -24,6 +24,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
 import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
 import { cn } from "@/lib/utils";
 import type {
@@ -873,8 +874,14 @@ function GuessSongAdminSection({
             </div>
 
             <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="rounded-2xl border border-slate-200/80 bg-white px-5 py-3 text-center text-3xl tracking-wider shadow-sm sm:text-4xl">
-                {currentSong.emojis}
+              <div className="flex items-center justify-center rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
+                <AnimatedSongSticker
+                  src={currentSong.stickerUrl}
+                  fallbackEmojis={currentSong.emojis}
+                  isRevealed={guessSong.status === "REVEALED"}
+                  alt={`Sticker canción #${guessSong.currentSongIndex + 1}`}
+                  size="admin"
+                />
               </div>
 
               <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-3">

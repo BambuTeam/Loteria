@@ -16,6 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
 import { useSynchronizedSongPlayer } from "@/hooks/useSynchronizedSongPlayer";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
@@ -537,16 +538,20 @@ function GuessSongProjectorView({
           </span>
         </div>
 
-        {/* Giant Emojis */}
-        <motion.div
-          key={`song-emojis-${currentSong?.id ?? "none"}`}
-          initial={{ opacity: 0, scale: 0.92 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="mt-6 select-none text-6xl leading-tight tracking-wider sm:text-8xl"
-        >
-          {currentSong?.emojis ?? "🎵🎄✨"}
-        </motion.div>
+        {/* Protagonist WhatsApp-Style Animated Sticker (with automatic emoji fallback) */}
+        <div className="mt-5 flex min-h-[260px] items-center justify-center sm:min-h-[320px]">
+          {currentSong ? (
+            <AnimatedSongSticker
+              src={currentSong.stickerUrl}
+              fallbackEmojis={currentSong.emojis}
+              isRevealed={guessSong.status === "REVEALED"}
+              alt={`Pista canción #${guessSong.currentSongIndex + 1}`}
+              size="projector"
+            />
+          ) : (
+            <span className="text-6xl sm:text-8xl">🎵🎄✨</span>
+          )}
+        </div>
 
         {/* Animated Reveal of Song Title + Artist */}
         <AnimatePresence mode="wait">
