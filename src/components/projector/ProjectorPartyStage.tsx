@@ -19,8 +19,18 @@ import {
 import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
 import { useSynchronizedSongPlayer } from "@/hooks/useSynchronizedSongPlayer";
 import { fireWinnerConfetti } from "@/lib/confetti";
-import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
+import {
+  RAFFLE_GIFT_NUMBERS,
+  TEAM_NUMBERS,
+  TEAM_THEMES,
+  clampRaffleGiftNumber,
+  formatRaffleGiftLabel,
+} from "@/lib/partyDefaults";
 import { playRouletteTick, playWinnerFanfare } from "@/lib/sound";
+import {
+  compareTriviaScores,
+  formatTriviaTimeSec,
+} from "@/lib/triviaQuestions";
 import { cn } from "@/lib/utils";
 import type {
   ActiveModule,
@@ -125,7 +135,7 @@ function TriviaProjectorView({
   const top5 = useMemo(() => {
     const source =
       trivia.officialLeaderboard ?? Object.values(trivia.scores);
-    return [...source].sort((a, b) => b.points - a.points).slice(0, 5);
+    return [...source].sort(compareTriviaScores).slice(0, 5);
   }, [trivia.officialLeaderboard, trivia.scores]);
 
   const maxPoints = top5[0]?.points || 1;
@@ -199,15 +209,27 @@ function TriviaProjectorView({
                         <p className="truncate font-display text-lg font-bold tracking-[-0.02em] text-slate-900 xl:text-2xl">
                           {entry.playerName}
                         </p>
-                        <p className="text-xs font-medium text-slate-500">
-                          {entry.department} · {entry.correctCount}{" "}
-                          {entry.correctCount === 1 ? "acierto" : "aciertos"}
-                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+                          <span>{entry.department}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-semibold text-slate-700 tabular-nums">
+                            {entry.correctCount}/{trivia.questions.length}{" "}
+                            {entry.correctCount === 1 ? "acierto" : "aciertos"}
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-emerald-700 ring-1 ring-emerald-200/80">
+                            <Clock className="h-3 w-3" />
+                            {formatTriviaTimeSec(entry.totalCorrectTimeMs)}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
                     <span className="shrink-0 font-display text-xl font-extrabold tabular-nums text-[#022C70] xl:text-3xl">
-                      {entry.points} <span className="text-sm font-semibold text-slate-400">pts</span>
+                      {entry.points.toLocaleString("es-GT")}{" "}
+                      <span className="text-sm font-semibold text-slate-400">
+                        pts
+                      </span>
                     </span>
                   </div>
                 </motion.div>
@@ -243,7 +265,7 @@ function TriviaProjectorView({
           Trivia Corporativa Lista
         </h1>
         <p className="mt-3 text-lg text-slate-500 xl:text-xl">
-          Prepara tu celular. Responde rápido para ganar hasta 1,000 puntos por pregunta.
+          Prepara tu celular. Responde rápido para ganar hasta 1,500 puntos por pregunta.
         </p>
       </motion.div>
     );
@@ -872,126 +894,231 @@ function RaffleProjectorView({
     }
   }, [raffle.status, raffle.spinId, soundEnabled]);
 
+  const activeGiftNumber = clampRaffleGiftNumber(
+    raffle.currentRaffleGiftNumber
+  );
+  const activeGiftLabel = formatRaffleGiftLabel(activeGiftNumber);
+  const customPrizeSubtitle =
+    raffle.prizeName &&
+    raffle.prizeName.trim().toUpperCase() !== activeGiftLabel
+      ? raffle.prizeName.trim()
+      : null;
+
   return (
     <div
       className={cn(
-        "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-center text-center",
-        isExpanded ? "max-w-5xl" : "max-w-3xl"
+        "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-between gap-3 text-center xl:gap-4",
+        isExpanded ? "max-w-6xl" : "max-w-4xl"
       )}
     >
-      <span className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/60 bg-amber-50/70 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#022C70]">
-        <Gift className="h-4 w-4 text-[#C8102E]" />
-        {raffle.prizeName}
-      </span>
-
-      <AnimatePresence mode="wait">
-        {raffle.status === "SPINNING" ? (
-          <motion.div
-            key="raffle-spinning"
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            className="mt-7 flex w-full flex-col items-center"
-          >
-            <p className="inline-flex items-center gap-2 text-sm font-semibold text-[#1D4ED8]">
-              <Sparkles className="h-4 w-4 animate-spin" />
-              Sorteando entre {raffle.candidates.length || players.length} participantes...
+      {/* Top Hero Banner (while IDLE or SPINNING) */}
+      {raffle.status !== "WINNER" ? (
+        <div className="w-full shrink-0 pt-1">
+          <div className="mx-auto inline-flex flex-wrap items-center justify-center gap-3 rounded-3xl border-2 border-[#D4AF37] bg-gradient-to-r from-[#C8102E] via-[#B40E29] to-[#991B1B] px-6 py-3.5 text-white shadow-card sm:px-9 sm:py-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#D4AF37]/25 ring-2 ring-[#F3D57C]/70 sm:h-13 sm:w-13">
+              <Gift className="h-6 w-6 text-[#FDE68A] sm:h-8 sm:w-8" />
+            </span>
+            <span className="font-display text-3xl font-black tracking-tight text-white md:text-5xl">
+              SORTEANDO: {activeGiftLabel}
+            </span>
+          </div>
+          {customPrizeSubtitle && (
+            <p className="mt-2 font-display text-base font-bold text-[#022C70] sm:text-lg">
+              {customPrizeSubtitle}
             </p>
+          )}
+        </div>
+      ) : (
+        <div className="shrink-0" />
+      )}
 
-            <div
-              className={cn(
-                "mt-5 flex w-full items-center justify-center overflow-hidden rounded-3xl border-2 border-[#D4AF37]/65 bg-[#F8FAFC] px-6 shadow-inner",
-                isExpanded
-                  ? "h-44 max-w-3xl xl:h-52"
-                  : "h-40 max-w-2xl xl:h-44"
-              )}
-            >
-              <AnimatePresence mode="popLayout" initial={false}>
-                <motion.div
-                  key={`raf-slot-${step}`}
-                  initial={{ y: 38, opacity: 0.25 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: -38, opacity: 0.2 }}
-                  transition={{ duration: 0.08 }}
-                  className="text-center"
-                >
-                  <p className="font-display text-4xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
-                    {carouselName || "..."}
-                  </p>
-                  {carouselDept && (
-                    <p className="mt-1 text-base font-medium text-slate-500">
-                      {carouselDept}
-                    </p>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </motion.div>
-        ) : raffle.status === "WINNER" && raffle.selectedWinner ? (
-          <motion.div
-            key={`raffle-winner-${raffle.spinId}`}
-            initial={{ opacity: 0, scale: 0.88 }}
-            animate={{ opacity: 1, scale: [0.88, 1.04, 1] }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-6 flex flex-col items-center"
-          >
+      {/* Center Protagonist Stage */}
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center">
+        <AnimatePresence mode="wait">
+          {raffle.status === "SPINNING" ? (
             <motion.div
-              animate={{ rotate: [0, -12, 12, -8, 8, 0] }}
-              transition={{
-                duration: 1.3,
-                repeat: Infinity,
-                repeatDelay: 1.4,
-                ease: "easeInOut",
-              }}
-              style={{ transformOrigin: "top center" }}
-              className="h-24 w-24"
+              key="raffle-spinning"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex w-full flex-col items-center"
             >
-              <Image
-                src={brand.christmasBell}
-                alt="Ganador de rifa"
-                width={180}
-                height={180}
-                sizes="96px"
-                draggable={false}
-                className="h-full w-full object-contain"
-              />
-            </motion.div>
+              <p className="inline-flex items-center gap-2 text-sm font-semibold text-[#1D4ED8] sm:text-base">
+                <Sparkles className="h-4 w-4 animate-spin" />
+                Sorteando entre {raffle.candidates.length || players.length}{" "}
+                participantes...
+              </p>
 
-            <p className="mt-4 font-display text-xs font-bold uppercase tracking-[0.2em] text-[#C8102E]">
-              ¡Ganador del Sorteo!
-            </p>
-            <h1 className="mt-2 font-display text-5xl font-extrabold tracking-[-0.03em] leading-[1.05] text-slate-900 sm:text-6xl xl:text-7xl">
-              {raffle.selectedWinner.playerName}
-            </h1>
-            <p className="mt-3 rounded-xl border border-[#D4AF37]/50 bg-amber-50/50 px-5 py-2 text-lg font-semibold text-slate-700">
-              {raffle.selectedWinner.department}
-            </p>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="raffle-idle"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="mt-8 flex flex-col items-center"
-          >
-            <h1 className="font-display text-4xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
-              Gran Rifa en Vivo
-            </h1>
-            <p className="mt-3 text-lg text-slate-500">
-              Todos los asistentes conectados participan automáticamente con su boleto digital.
-            </p>
-            <div className="mt-7 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
-              <Users className="h-5 w-5 text-[#022C70]" />
-              <span className="font-display text-lg font-bold tabular-nums text-slate-900">
-                {players.length}{" "}
-                <span className="font-sans text-base font-medium text-slate-600">
-                  {players.length === 1 ? "boleto activo" : "boletos activos"}
+              <div
+                className={cn(
+                  "mt-4 flex w-full items-center justify-center overflow-hidden rounded-3xl border-2 border-[#D4AF37]/75 bg-[#F8FAFC] px-6 shadow-inner",
+                  isExpanded
+                    ? "h-36 max-w-3xl xl:h-48"
+                    : "h-32 max-w-2xl xl:h-40"
+                )}
+              >
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.div
+                    key={`raf-slot-${step}`}
+                    initial={{ y: 38, opacity: 0.25 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: -38, opacity: 0.2 }}
+                    transition={{ duration: 0.08 }}
+                    className="text-center"
+                  >
+                    <p className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+                      {carouselName || "..."}
+                    </p>
+                    {carouselDept && (
+                      <p className="mt-1 text-sm font-medium text-slate-500 sm:text-base">
+                        {carouselDept}
+                      </p>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          ) : raffle.status === "WINNER" && raffle.selectedWinner ? (
+            <motion.div
+              key={`raffle-winner-${raffle.spinId}`}
+              initial={{ opacity: 0, scale: 0.88 }}
+              animate={{ opacity: 1, scale: [0.88, 1.03, 1] }}
+              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              className="flex w-full max-w-4xl flex-col items-center rounded-[2rem] border-2 border-[#D4AF37]/80 bg-gradient-to-b from-amber-50/60 via-white to-white px-6 py-5 shadow-card sm:px-10 sm:py-7"
+            >
+              <div className="flex items-center gap-3">
+                <motion.div
+                  animate={{ rotate: [0, -12, 12, -8, 8, 0] }}
+                  transition={{
+                    duration: 1.3,
+                    repeat: Infinity,
+                    repeatDelay: 1.4,
+                    ease: "easeInOut",
+                  }}
+                  style={{ transformOrigin: "top center" }}
+                  className="h-14 w-14 shrink-0 sm:h-16 sm:w-16"
+                >
+                  <Image
+                    src={brand.christmasBell}
+                    alt="Ganador de rifa"
+                    width={140}
+                    height={140}
+                    sizes="64px"
+                    draggable={false}
+                    className="h-full w-full object-contain"
+                  />
+                </motion.div>
+
+                <div className="inline-flex items-center gap-2.5 rounded-2xl border-2 border-[#D4AF37] bg-gradient-to-r from-[#022C70] to-[#1D4ED8] px-5 py-2.5 text-white shadow-soft sm:px-7">
+                  <Trophy className="h-7 w-7 shrink-0 text-[#FDE68A] sm:h-8 sm:w-8" />
+                  <span className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl md:text-4xl">
+                    GANADOR DEL {activeGiftLabel}
+                  </span>
+                </div>
+              </div>
+
+              <h1 className="mt-4 font-display text-4xl font-black tracking-[-0.03em] leading-[1.05] text-slate-900 sm:text-6xl xl:text-7xl">
+                {raffle.selectedWinner.playerName}
+              </h1>
+
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
+                <span className="rounded-xl border border-[#D4AF37]/50 bg-amber-50/70 px-4 py-1.5 text-base font-bold text-slate-800 sm:text-lg">
+                  {raffle.selectedWinner.department}
                 </span>
-              </span>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                {customPrizeSubtitle && (
+                  <span className="rounded-xl bg-[#C8102E] px-4 py-1.5 font-display text-base font-bold text-white sm:text-lg">
+                    {customPrizeSubtitle}
+                  </span>
+                )}
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="raffle-idle"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="flex flex-col items-center"
+            >
+              <h1 className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+                Gran Rifa en Vivo
+              </h1>
+              <p className="mt-2 max-w-2xl text-base text-slate-500 sm:text-lg">
+                Todos los asistentes conectados participan automáticamente con
+                su boleto digital.
+              </p>
+              <div className="mt-5 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
+                <Users className="h-5 w-5 text-[#022C70]" />
+                <span className="font-display text-lg font-bold tabular-nums text-slate-900">
+                  {players.length}{" "}
+                  <span className="font-sans text-base font-medium text-slate-600">
+                    {players.length === 1 ? "boleto activo" : "boletos activos"}
+                  </span>
+                </span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Bottom Compact Summary Strip: Gifts #1 to #10 */}
+      <div className="w-full shrink-0 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-2.5 xl:p-3">
+        <div className="grid grid-cols-5 gap-1.5 xl:gap-2">
+          {RAFFLE_GIFT_NUMBERS.map((num) => {
+            const gw = raffle.raffleWinners?.[num];
+            const isCurrent = num === activeGiftNumber;
+            return (
+              <div
+                key={num}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-left transition",
+                  isCurrent
+                    ? "border-[#C8102E] bg-red-50/75 ring-2 ring-[#C8102E]/20"
+                    : gw
+                      ? "border-emerald-200 bg-emerald-50/60"
+                      : "border-slate-200/70 bg-white/80"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-display text-[10px] font-extrabold tabular-nums",
+                    isCurrent
+                      ? "bg-[#C8102E] text-white"
+                      : gw
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-100 text-slate-500"
+                  )}
+                >
+                  {gw ? <Check className="h-3 w-3 stroke-[3]" /> : num}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={cn(
+                      "truncate text-[10px] font-bold uppercase tracking-[0.06em]",
+                      isCurrent
+                        ? "text-[#C8102E]"
+                        : gw
+                          ? "text-emerald-800"
+                          : "text-slate-400"
+                    )}
+                  >
+                    Regalo #{num}
+                  </p>
+                  <p
+                    className={cn(
+                      "truncate text-[11px] leading-tight",
+                      gw
+                        ? "font-bold text-slate-900"
+                        : "font-medium text-slate-400"
+                    )}
+                  >
+                    {gw ? gw.playerName : "Pendiente"}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

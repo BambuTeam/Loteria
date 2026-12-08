@@ -17,8 +17,11 @@ import {
   sanitizeGameId,
 } from "@/lib/dynamoRepository";
 import {
+  RAFFLE_GIFT_NUMBERS,
   TEAM_NUMBERS,
+  clampRaffleGiftNumber,
   createEmptyTeamScores,
+  formatRaffleGiftLabel,
   normalizeActiveModule,
   normalizePartyModules,
 } from "@/lib/partyDefaults";
@@ -267,6 +270,7 @@ export async function runTriviaAdminAction(params: {
       trivia.currentQuestionIndex = idx;
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
+      trivia.questionOpenedAt = null;
       trivia.durationSec = sanitizeTimeLimitSec(
         targetQ?.timeLimitSec ?? trivia.durationSec
       );
@@ -290,6 +294,7 @@ export async function runTriviaAdminAction(params: {
       trivia.currentQuestionIndex = idx;
       trivia.status = "QUESTION";
       trivia.questionStartedAt = now;
+      trivia.questionOpenedAt = now;
       if (
         typeof params.durationSec === "number" &&
         params.durationSec >= 5 &&
@@ -324,6 +329,7 @@ export async function runTriviaAdminAction(params: {
       trivia.currentQuestionIndex = nextIdx;
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
+      trivia.questionOpenedAt = null;
       trivia.durationSec = sanitizeTimeLimitSec(
         nextQ?.timeLimitSec ?? trivia.durationSec
       );
@@ -506,6 +512,7 @@ export async function runTriviaAdminAction(params: {
       trivia.currentQuestionIndex = 0;
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
+      trivia.questionOpenedAt = null;
       trivia.durationSec = DEFAULT_TRIVIA_TIME_LIMIT_SEC;
       trivia.answersByQuestion = {};
       trivia.questionsCustomized = false;
@@ -517,6 +524,7 @@ export async function runTriviaAdminAction(params: {
       trivia.status = "IDLE";
       trivia.currentQuestionIndex = 0;
       trivia.questionStartedAt = null;
+      trivia.questionOpenedAt = null;
       trivia.durationSec = sanitizeTimeLimitSec(
         trivia.questions[0]?.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC
       );
@@ -569,18 +577,23 @@ export async function submitTriviaAnswer(params: {
   }
 
   const now = Date.now();
-  const startedAt = trivia.questionStartedAt ?? now;
-  const durationMs = Math.max(5000, (trivia.durationSec || 20) * 1000);
-  const elapsedMs = Math.max(0, now - startedAt);
+  const openedAt = trivia.questionOpenedAt ?? trivia.questionStartedAt ?? now;
+  const timeLimitSec = sanitizeTimeLimitSec(
+    trivia.durationSec || question.timeLimitSec || DEFAULT_TRIVIA_TIME_LIMIT_SEC
+  );
+  const durationMs = Math.max(5000, timeLimitSec * 1000);
+  const responseTimeMs = Math.max(0, now - openedAt);
 
   // Small 2.5s grace window for mobile network latency
-  if (elapsedMs > durationMs + 2500) {
+  if (responseTimeMs > durationMs + 2500) {
     throw new Error("Se agotó el tiempo para esta pregunta.");
   }
 
   const isCorrect = optIdx === question.correctIndex;
-  const speedRatio = Math.max(0, Math.min(1, 1 - elapsedMs / durationMs));
-  const pointsAwarded = isCorrect ? 500 + Math.round(500 * speedRatio) : 0;
+  const speedBonus = isCorrect
+    ? Math.round(500 * Math.max(0, 1 - responseTimeMs / durationMs))
+    : 0;
+  const pointsAwarded = isCorrect ? 1000 + speedBonus : 0;
 
   const answer: TriviaPlayerAnswer = {
     playerId: player.playerId,
@@ -588,6 +601,7 @@ export async function submitTriviaAnswer(params: {
     department: player.department,
     optionIndex: optIdx,
     answeredAt: now,
+    responseTimeMs,
     isCorrect,
     pointsAwarded,
   };
@@ -604,6 +618,7 @@ export async function submitTriviaAnswer(params: {
     department: player.department,
     points: 0,
     correctCount: 0,
+    totalCorrectTimeMs: 0,
   };
   trivia.scores = {
     ...trivia.scores,
@@ -613,6 +628,8 @@ export async function submitTriviaAnswer(params: {
       department: player.department,
       points: prevScore.points + pointsAwarded,
       correctCount: prevScore.correctCount + (isCorrect ? 1 : 0),
+      totalCorrectTimeMs:
+        (prevScore.totalCorrectTimeMs ?? 0) + (isCorrect ? responseTimeMs : 0),
     },
   };
 
@@ -1113,13 +1130,18 @@ export async function submitSongBuzz(params: {
 // RAFFLE — Admin (with automatic registration in EVENT#TRITECH_LOTERIA)
 // ============================================================================
 
+export type RaffleAdminSubAction =
+  | "SELECT_GIFT"
+  | "UPDATE_SETTINGS"
+  | "SPIN_RAFFLE"
+  | "REVEAL_RAFFLE_WINNER"
+  | "RESET_RAFFLE"
+  | "CLEAR_RAFFLE_GIFTS";
+
 export async function runRaffleAdminAction(params: {
   gameId: string;
-  subAction:
-    | "UPDATE_SETTINGS"
-    | "SPIN_RAFFLE"
-    | "REVEAL_RAFFLE_WINNER"
-    | "RESET_RAFFLE";
+  subAction: RaffleAdminSubAction;
+  giftNumber?: number;
   prizeName?: string;
   excludePreviousWinners?: boolean;
 }): Promise<GameStateResponse> {
@@ -1127,15 +1149,38 @@ export async function runRaffleAdminAction(params: {
     params.gameId
   );
   const modules = normalizePartyModules(meta.modules);
-  const raffle = { ...modules.raffle };
+  const raffle = {
+    ...modules.raffle,
+    raffleWinners: { ...modules.raffle.raffleWinners },
+    previousWinnerIds: [...modules.raffle.previousWinnerIds],
+  };
   const now = Date.now();
 
   switch (params.subAction) {
+    case "SELECT_GIFT": {
+      const giftNum = clampRaffleGiftNumber(params.giftNumber);
+      raffle.currentRaffleGiftNumber = giftNum;
+      raffle.prizeName =
+        typeof params.prizeName === "string" && params.prizeName.trim()
+          ? params.prizeName.trim().slice(0, 120)
+          : formatRaffleGiftLabel(giftNum);
+      raffle.status = "IDLE";
+      raffle.spinId = null;
+      raffle.spinStartedAt = null;
+      raffle.selectedWinner = null;
+      break;
+    }
+
     case "UPDATE_SETTINGS": {
+      if (typeof params.giftNumber === "number") {
+        raffle.currentRaffleGiftNumber = clampRaffleGiftNumber(
+          params.giftNumber
+        );
+      }
       if (typeof params.prizeName === "string") {
         raffle.prizeName =
           params.prizeName.trim().slice(0, 120) ||
-          "Premio Especial Convivio Navideño";
+          formatRaffleGiftLabel(raffle.currentRaffleGiftNumber);
       }
       if (typeof params.excludePreviousWinners === "boolean") {
         raffle.excludePreviousWinners = params.excludePreviousWinners;
@@ -1144,18 +1189,28 @@ export async function runRaffleAdminAction(params: {
     }
 
     case "SPIN_RAFFLE": {
+      const giftNum =
+        typeof params.giftNumber === "number"
+          ? clampRaffleGiftNumber(params.giftNumber)
+          : clampRaffleGiftNumber(raffle.currentRaffleGiftNumber);
+      const defaultGiftLabel = formatRaffleGiftLabel(giftNum);
       const prizeName =
         typeof params.prizeName === "string" && params.prizeName.trim()
           ? params.prizeName.trim().slice(0, 120)
-          : raffle.prizeName || "Premio Especial Convivio Navideño";
+          : defaultGiftLabel;
       const excludePrev =
         typeof params.excludePreviousWinners === "boolean"
           ? params.excludePreviousWinners
           : raffle.excludePreviousWinners;
 
+      // Always exclude anyone who already won any gift (#1..#10) so no player wins twice
       const excludedIds = new Set<string>();
+      for (const gw of Object.values(raffle.raffleWinners)) {
+        if (gw?.playerId) excludedIds.add(gw.playerId);
+      }
+      for (const id of raffle.previousWinnerIds) excludedIds.add(id);
+
       if (excludePrev) {
-        for (const id of raffle.previousWinnerIds) excludedIds.add(id);
         const historical = await listHistoricalWinners();
         for (const hw of historical) {
           if (hw.playerId) excludedIds.add(hw.playerId);
@@ -1174,12 +1229,12 @@ export async function runRaffleAdminAction(params: {
       if (eligible.length === 0) {
         throw new Error(
           excludePrev
-            ? "No quedan jugadores elegibles sin premio previo. Desactiva 'Excluir ganadores previos' si deseas incluir a todos."
-            : "No hay jugadores conectados para girar la ruleta."
+            ? "No quedan jugadores elegibles sin premio previo. Desactiva 'Excluir ganadores de Lotería' o revisa el listado."
+            : "No quedan participantes disponibles sin regalo asignado."
         );
       }
 
-      // Visually display ALL connected participants in the roulette, while selecting
+      // Visually display connected candidates in the roulette, while selecting
       // the prize winner strictly from players with `prizeEligible !== false`.
       const playerById = new Map(players.map((p) => [p.playerId, p]));
       const prizeEligiblePool = eligible.filter(
@@ -1195,6 +1250,7 @@ export async function runRaffleAdminAction(params: {
       const winner =
         prizeEligiblePool[Math.floor(Math.random() * prizeEligiblePool.length)];
 
+      raffle.currentRaffleGiftNumber = giftNum;
       raffle.prizeName = prizeName;
       raffle.excludePreviousWinners = excludePrev;
       raffle.status = "SPINNING";
@@ -1210,16 +1266,33 @@ export async function runRaffleAdminAction(params: {
         throw new Error("No hay un ganador seleccionado para revelar.");
       }
       if (raffle.status !== "WINNER") {
+        const giftNum = clampRaffleGiftNumber(raffle.currentRaffleGiftNumber);
+        const giftLabel = formatRaffleGiftLabel(giftNum);
+        const customPrize =
+          raffle.prizeName &&
+          raffle.prizeName.trim().toUpperCase() !== giftLabel
+            ? `${giftLabel} · ${raffle.prizeName.trim()}`
+            : giftLabel;
+
         raffle.status = "WINNER";
-        if (!raffle.previousWinnerIds.includes(raffle.selectedWinner.playerId)) {
+        const winner = raffle.selectedWinner;
+
+        raffle.raffleWinners[giftNum] = {
+          giftNumber: giftNum,
+          playerId: winner.playerId,
+          playerName: winner.playerName,
+          department: winner.department,
+          wonAt: now,
+        };
+
+        if (!raffle.previousWinnerIds.includes(winner.playerId)) {
           raffle.previousWinnerIds = [
             ...raffle.previousWinnerIds,
-            raffle.selectedWinner.playerId,
+            winner.playerId,
           ];
         }
 
         // Persist winner in EVENT#TRITECH_LOTERIA for official prize delivery tracking
-        const winner = raffle.selectedWinner;
         const historicalRecord: HistoricalWinnerItem = {
           PK: EVENT_WINNERS_PK,
           SK: `WINNER#${now}#${winner.playerId}`,
@@ -1235,7 +1308,7 @@ export async function runRaffleAdminAction(params: {
           wonAt: new Date(now).toISOString(),
           prizeDelivered: false,
           sourceModule: "RAFFLE",
-          prizeLabel: raffle.prizeName,
+          prizeLabel: customPrize,
         };
 
         const doc = getDynamoDocClient();
@@ -1258,6 +1331,25 @@ export async function runRaffleAdminAction(params: {
 
     case "RESET_RAFFLE": {
       raffle.status = "IDLE";
+      raffle.spinId = null;
+      raffle.spinStartedAt = null;
+      raffle.selectedWinner = null;
+
+      // Auto-advance to the next unassigned gift (#1..#10) for smooth live hosting
+      const nextOpen =
+        RAFFLE_GIFT_NUMBERS.find((n) => !raffle.raffleWinners[n]) ??
+        clampRaffleGiftNumber(raffle.currentRaffleGiftNumber);
+      raffle.currentRaffleGiftNumber = nextOpen;
+      raffle.prizeName = formatRaffleGiftLabel(nextOpen);
+      break;
+    }
+
+    case "CLEAR_RAFFLE_GIFTS": {
+      raffle.status = "IDLE";
+      raffle.currentRaffleGiftNumber = 1;
+      raffle.prizeName = formatRaffleGiftLabel(1);
+      raffle.raffleWinners = {};
+      raffle.previousWinnerIds = [];
       raffle.spinId = null;
       raffle.spinStartedAt = null;
       raffle.selectedWinner = null;

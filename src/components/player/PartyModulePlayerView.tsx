@@ -28,8 +28,16 @@ import {
   useSynchronizedSongPlayer,
 } from "@/hooks/useSynchronizedSongPlayer";
 import { fireWinnerConfetti } from "@/lib/confetti";
-import { TEAM_THEMES } from "@/lib/partyDefaults";
+import {
+  TEAM_THEMES,
+  clampRaffleGiftNumber,
+  formatRaffleGiftLabel,
+} from "@/lib/partyDefaults";
 import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
+import {
+  compareTriviaScores,
+  formatTriviaTimeSec,
+} from "@/lib/triviaQuestions";
 import { cn, formatCardNumber } from "@/lib/utils";
 import {
   ALLOWED_REACTION_EMOJIS,
@@ -446,9 +454,7 @@ function TriviaPlayerControl({
   }, [trivia.status, trivia.questionStartedAt, effectiveDurationSec]);
 
   const myRank = useMemo(() => {
-    const sorted = Object.values(trivia.scores).sort(
-      (a, b) => b.points - a.points
-    );
+    const sorted = Object.values(trivia.scores).sort(compareTriviaScores);
     const idx = sorted.findIndex((s) => s.playerId === session.playerId);
     return idx >= 0 ? idx + 1 : null;
   }, [trivia.scores, session.playerId]);
@@ -463,12 +469,18 @@ function TriviaPlayerControl({
           Tabla de Posiciones
         </p>
         <h2 className="mt-1 font-display text-3xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900">
-          {myScore?.points ?? 0} pts
+          {(myScore?.points ?? 0).toLocaleString("es-GT")} pts
         </h2>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1.5 text-sm text-slate-500">
           {myRank ? `Vas en el lugar #${myRank}` : "Participa en la siguiente pregunta"} ·{" "}
-          {myScore?.correctCount ?? 0} aciertos
+          {myScore?.correctCount ?? 0}/{trivia.questions.length} aciertos
         </p>
+        {(myScore?.correctCount ?? 0) > 0 && (
+          <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
+            <Clock className="h-3 w-3" />
+            Tiempo acumulado: {formatTriviaTimeSec(myScore?.totalCorrectTimeMs)}
+          </p>
+        )}
       </div>
     );
   }
@@ -1140,9 +1152,11 @@ function RafflePlayerTicket({
         />
       </div>
 
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#022C70]">
-        <Gift className="h-3.5 w-3.5 text-[#C8102E]" />
-        {raffle.prizeName}
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/60 bg-amber-50 px-4 py-1.5 font-display text-sm font-extrabold uppercase tracking-[0.08em] text-[#C8102E]">
+        <Gift className="h-4 w-4 text-[#C8102E]" />
+        {formatRaffleGiftLabel(
+          clampRaffleGiftNumber(raffle.currentRaffleGiftNumber)
+        )}
       </span>
 
       {isMeWinner ? (
@@ -1155,7 +1169,11 @@ function RafflePlayerTicket({
             <Trophy className="h-8 w-8" />
           </div>
           <h2 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900">
-            ¡Ganaste la Rifa!
+            ¡Ganaste el{" "}
+            {formatRaffleGiftLabel(
+              clampRaffleGiftNumber(raffle.currentRaffleGiftNumber)
+            )}
+            !
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             Acércate con el coordinador para recibir tu premio.

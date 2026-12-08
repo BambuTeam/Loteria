@@ -111,12 +111,25 @@ export function normalizeActiveModule(raw?: string | null): ActiveModule {
   return "LOTERIA";
 }
 
+export const RAFFLE_GIFT_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+export function clampRaffleGiftNumber(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(10, n));
+}
+
+export function formatRaffleGiftLabel(giftNumber: number): string {
+  return `REGALO #${clampRaffleGiftNumber(giftNumber)}`;
+}
+
 export function createDefaultPartyModules(): PartyModulesState {
   return {
     trivia: {
       status: "IDLE",
       currentQuestionIndex: 0,
       questionStartedAt: null,
+      questionOpenedAt: null,
       durationSec: DEFAULT_TRIVIA_TIME_LIMIT_SEC,
       questions: cloneDefaultTriviaQuestions(),
       bankVersion: TRIVIA_BANK_VERSION,
@@ -144,7 +157,9 @@ export function createDefaultPartyModules(): PartyModulesState {
     },
     raffle: {
       status: "IDLE",
-      prizeName: "Premio Especial Convivio Navideño",
+      prizeName: formatRaffleGiftLabel(1),
+      currentRaffleGiftNumber: 1,
+      raffleWinners: {},
       excludePreviousWinners: true,
       spinId: null,
       spinStartedAt: null,
@@ -202,10 +217,42 @@ export function normalizePartyModules(
     )
   );
 
+  const normalizedTriviaScores = Object.fromEntries(
+    Object.entries(rawTrivia?.scores ?? {}).map(([playerId, entry]) => [
+      playerId,
+      {
+        ...entry,
+        points: Number(entry.points) || 0,
+        correctCount: Number(entry.correctCount) || 0,
+        totalCorrectTimeMs: Math.max(0, Number(entry.totalCorrectTimeMs) || 0),
+      },
+    ])
+  );
+
+  const normalizedGiftNumber = clampRaffleGiftNumber(
+    raw.raffle?.currentRaffleGiftNumber ?? 1
+  );
+  const rawRaffleWinners = raw.raffle?.raffleWinners ?? {};
+  const normalizedRaffleWinners: PartyModulesState["raffle"]["raffleWinners"] = {};
+  for (const [key, entry] of Object.entries(rawRaffleWinners)) {
+    const num = clampRaffleGiftNumber(entry?.giftNumber ?? key);
+    if (entry && entry.playerId && entry.playerName) {
+      normalizedRaffleWinners[num] = {
+        giftNumber: num,
+        playerId: String(entry.playerId),
+        playerName: String(entry.playerName),
+        department: entry.department ? String(entry.department) : undefined,
+        wonAt: Number(entry.wonAt) || 0,
+      };
+    }
+  }
+
   return {
     trivia: {
       ...defaults.trivia,
       ...(rawTrivia ?? {}),
+      questionOpenedAt:
+        rawTrivia?.questionOpenedAt ?? rawTrivia?.questionStartedAt ?? null,
       currentQuestionIndex: clampedTriviaIndex,
       questions: normalizedTriviaQuestions,
       bankVersion: shouldUpgradeLegacyTrivia
@@ -215,7 +262,7 @@ export function normalizePartyModules(
         ? false
         : Boolean(rawTrivia?.questionsCustomized),
       answersByQuestion: rawTrivia?.answersByQuestion ?? {},
-      scores: rawTrivia?.scores ?? {},
+      scores: normalizedTriviaScores,
     },
     guessSong: {
       ...defaults.guessSong,
@@ -245,6 +292,13 @@ export function normalizePartyModules(
     raffle: {
       ...defaults.raffle,
       ...(raw.raffle ?? {}),
+      prizeName:
+        raw.raffle?.prizeName &&
+        raw.raffle.prizeName !== "Premio Especial Convivio Navideño"
+          ? raw.raffle.prizeName
+          : formatRaffleGiftLabel(normalizedGiftNumber),
+      currentRaffleGiftNumber: normalizedGiftNumber,
+      raffleWinners: normalizedRaffleWinners,
       candidates: raw.raffle?.candidates ?? [],
       previousWinnerIds: raw.raffle?.previousWinnerIds ?? [],
       selectedWinner: raw.raffle?.selectedWinner ?? null,

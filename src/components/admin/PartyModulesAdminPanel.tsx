@@ -31,12 +31,22 @@ import {
   X,
 } from "lucide-react";
 import { AnimatedSongSticker } from "@/components/AnimatedSongSticker";
-import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
+import {
+  RAFFLE_GIFT_NUMBERS,
+  TEAM_NUMBERS,
+  TEAM_THEMES,
+  clampRaffleGiftNumber,
+  formatRaffleGiftLabel,
+} from "@/lib/partyDefaults";
 import {
   playSongCelebration,
   preloadSongAudio,
   stopSongCelebration,
 } from "@/lib/songSynth";
+import {
+  compareTriviaScores,
+  formatTriviaTimeSec,
+} from "@/lib/triviaQuestions";
 import { cn } from "@/lib/utils";
 import type {
   ActiveModule,
@@ -366,7 +376,7 @@ function TriviaAdminSection({
   const topScores = useMemo(() => {
     const source =
       trivia.officialLeaderboard ?? Object.values(trivia.scores);
-    return [...source].sort((a, b) => b.points - a.points).slice(0, 8);
+    return [...source].sort(compareTriviaScores).slice(0, 8);
   }, [trivia.officialLeaderboard, trivia.scores]);
 
   const handleAddQuestion = async (draft: TriviaQuestionDraft) => {
@@ -640,14 +650,19 @@ function TriviaAdminSection({
       {/* Top Scores Snapshot */}
       {topScores.length > 0 && (
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-soft">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-            Tabla de Posiciones Actual
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+              Tabla de Posiciones Actual · Desempate por Velocidad
+            </h3>
+            <span className="text-[11px] font-medium text-slate-400">
+              Puntos → Aciertos → Menor tiempo
+            </span>
+          </div>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {topScores.map((s, idx) => (
               <div
                 key={s.playerId}
-                className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2"
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3.5 py-2.5"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#022C70] font-display text-xs font-bold tabular-nums text-white">
@@ -657,13 +672,22 @@ function TriviaAdminSection({
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {s.playerName}
                     </p>
-                    <p className="truncate text-[11px] text-slate-500">
-                      {s.department} · {s.correctCount} aciertos
+                    <p className="flex flex-wrap items-center gap-1.5 truncate text-[11px] text-slate-500">
+                      <span className="truncate">{s.department}</span>
+                      <span>·</span>
+                      <span className="font-semibold text-slate-700 tabular-nums">
+                        {s.correctCount}/{trivia.questions.length}
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 font-mono font-semibold text-emerald-700 tabular-nums">
+                        <Clock className="h-3 w-3" />
+                        {formatTriviaTimeSec(s.totalCorrectTimeMs)}
+                      </span>
                     </p>
                   </div>
                 </div>
-                <span className="font-display text-sm font-bold tabular-nums text-[#1D4ED8]">
-                  {s.points} pts
+                <span className="shrink-0 font-display text-sm font-bold tabular-nums text-[#1D4ED8]">
+                  {s.points.toLocaleString("es-GT")} pts
                 </span>
               </div>
             ))}
@@ -1676,7 +1700,7 @@ function GuessSongAdminSection({
 }
 
 // ============================================================================
-// 4. RAFFLE ADMIN
+// 4. RAFFLE ADMIN (Selector REGALO #1 a #10 + Ruleta en Vivo)
 // ============================================================================
 
 function RaffleAdminSection({
@@ -1691,11 +1715,29 @@ function RaffleAdminSection({
   onAdminAction: (payload: Record<string, unknown>) => Promise<void>;
 }) {
   const { raffle } = modules;
-  const [prizeName, setPrizeName] = useState(raffle.prizeName);
+  const activeGiftNumber = clampRaffleGiftNumber(
+    raffle.currentRaffleGiftNumber
+  );
+  const activeGiftLabel = formatRaffleGiftLabel(activeGiftNumber);
+  const assignedGiftWinner = raffle.raffleWinners?.[activeGiftNumber] ?? null;
+  const assignedCount = RAFFLE_GIFT_NUMBERS.filter((n) =>
+    Boolean(raffle.raffleWinners?.[n])
+  ).length;
+  const nextAvailableGift =
+    RAFFLE_GIFT_NUMBERS.find((n) => !raffle.raffleWinners?.[n]) ?? null;
+
+  const [prizeName, setPrizeName] = useState(
+    raffle.prizeName || activeGiftLabel
+  );
   const [excludePrevious, setExcludePrevious] = useState(
     raffle.excludePreviousWinners
   );
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const autoRevealTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setPrizeName(raffle.prizeName || formatRaffleGiftLabel(activeGiftNumber));
+  }, [raffle.prizeName, activeGiftNumber]);
 
   useEffect(() => {
     return () => {
@@ -1705,11 +1747,23 @@ function RaffleAdminSection({
     };
   }, []);
 
+  const handleSelectGift = async (giftNum: number) => {
+    const label = formatRaffleGiftLabel(giftNum);
+    setPrizeName(label);
+    await onAdminAction({
+      action: "RAFFLE_ACTION",
+      subAction: "SELECT_GIFT",
+      giftNumber: giftNum,
+      prizeName: label,
+    });
+  };
+
   const handleSpinRaffle = async () => {
     await onAdminAction({
       action: "RAFFLE_ACTION",
       subAction: "SPIN_RAFFLE",
-      prizeName,
+      giftNumber: activeGiftNumber,
+      prizeName: prizeName.trim() || activeGiftLabel,
       excludePreviousWinners: excludePrevious,
     });
 
@@ -1729,24 +1783,69 @@ function RaffleAdminSection({
     <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-[#022C70]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-[#C8102E]">
             <Gift className="h-5 w-5" />
           </div>
           <div>
             <h2 className="font-display text-base font-bold tracking-[-0.02em] text-slate-900">
-              Rifa / Ruleta entre Conectados
+              Rifa / Ruleta · Regalos #1 al #10
             </h2>
             <p className="text-xs tabular-nums text-slate-500">
-              {players.length} participantes conectados · El ganador se guarda
-              automáticamente en el Historial de Ganadores.
+              {players.length} conectados · {assignedCount}/10 regalos sorteados
+              · Excluye automáticamente ganadores de regalos anteriores.
             </p>
           </div>
         </div>
+
+        {assignedCount > 0 &&
+          (confirmClearAll ? (
+            <div className="flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5">
+              <span className="text-[11px] font-semibold text-red-900">
+                ¿Limpiar los 10 regalos?
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  await onAdminAction({
+                    action: "RAFFLE_ACTION",
+                    subAction: "CLEAR_RAFFLE_GIFTS",
+                  });
+                  setConfirmClearAll(false);
+                }}
+                className="rounded-lg bg-[#C8102E] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmClearAll(false)}
+                className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-slate-600"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || raffle.status === "SPINNING"}
+              onClick={() => setConfirmClearAll(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E] disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reiniciar 10 regalos
+            </button>
+          ))}
       </div>
 
-      <div className="mt-5 space-y-4">
+      <div className="mt-5 space-y-5">
         <GuidedStepBar
-          steps={["1. Preparar Premio", "2. Girar en Vivo", "3. Revelar Ganador"]}
+          steps={[
+            "1. Elegir Regalo (#1–#10)",
+            "2. Girar en Vivo",
+            "3. Anunciar Ganador",
+          ]}
           activeStep={
             raffle.status === "IDLE"
               ? 1
@@ -1755,15 +1854,97 @@ function RaffleAdminSection({
                 : 3
           }
         />
+
+        {/* 2x5 Gift Selector Grid (#1 to #10) */}
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <label className="text-xs font-bold uppercase tracking-[0.1em] text-slate-500">
+              Selecciona el regalo a sortear
+            </label>
+            <span className="rounded-full bg-[#C8102E]/10 px-2.5 py-0.5 font-display text-xs font-extrabold text-[#C8102E]">
+              Activo: {activeGiftLabel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {RAFFLE_GIFT_NUMBERS.map((num) => {
+              const isSelected = num === activeGiftNumber;
+              const winner = raffle.raffleWinners?.[num];
+              return (
+                <button
+                  key={num}
+                  type="button"
+                  disabled={busy || raffle.status === "SPINNING"}
+                  onClick={() => handleSelectGift(num)}
+                  className={cn(
+                    "group relative flex flex-col items-start rounded-2xl border-2 px-3 py-2.5 text-left transition disabled:opacity-50",
+                    isSelected
+                      ? "border-[#C8102E] bg-red-50/70 ring-2 ring-[#C8102E]/20"
+                      : winner
+                        ? "border-emerald-200 bg-emerald-50/50 hover:border-emerald-300"
+                        : "border-slate-200 bg-[#F8FAFC] hover:border-slate-300 hover:bg-white"
+                  )}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span
+                      className={cn(
+                        "font-display text-xs font-extrabold tracking-[-0.01em]",
+                        isSelected
+                          ? "text-[#C8102E]"
+                          : winner
+                            ? "text-emerald-800"
+                            : "text-slate-900"
+                      )}
+                    >
+                      REGALO #{num}
+                    </span>
+                    {winner && (
+                      <span
+                        title={`Ganado por ${winner.playerName}`}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"
+                      >
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+
+                  <p
+                    className={cn(
+                      "mt-1 w-full truncate text-[11px]",
+                      winner
+                        ? "font-semibold text-emerald-900"
+                        : "text-slate-400"
+                    )}
+                  >
+                    {winner ? winner.playerName : "Sin sortear"}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Helpful notice when re-selecting an already-drawn gift */}
+        {assignedGiftWinner && raffle.status === "IDLE" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+            <span>
+              <strong>{activeGiftLabel}</strong> ya fue asignado a{" "}
+              <strong>{assignedGiftWinner.playerName}</strong>. Si no está
+              presente en el salón, presiona <strong>Girar Ruleta</strong> para
+              volver a sortear este mismo número.
+            </span>
+          </div>
+        )}
+
         <div>
           <label className="block text-xs font-semibold text-slate-700">
-            Nombre del premio a sortear
+            Descripción opcional del premio (se muestra bajo {activeGiftLabel})
           </label>
           <input
             type="text"
             value={prizeName}
             onChange={(e) => setPrizeName(e.target.value)}
-            placeholder="Ej. Smart TV 55 pulgadas · Canasta Navideña"
+            placeholder={`Ej. ${activeGiftLabel} · Canasta Navideña`}
             className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
           />
         </div>
@@ -1777,11 +1958,11 @@ function RaffleAdminSection({
           />
           <div className="text-xs">
             <p className="font-semibold text-slate-900">
-              Excluir ganadores previos
+              Excluir también ganadores previos de Lotería
             </p>
             <p className="text-slate-500">
-              Evita repetir a quienes ya ganaron en Lotería o en sorteos
-              anteriores.
+              Los ganadores de Regalos #1–#10 siempre quedan excluidos
+              automáticamente de los siguientes sorteos.
             </p>
           </div>
         </label>
@@ -1796,12 +1977,14 @@ function RaffleAdminSection({
             {raffle.status === "SPINNING" ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Girando ruleta en proyector...
+                Girando ruleta · {activeGiftLabel}...
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4" />
-                Girar Ruleta entre Conectados
+                {assignedGiftWinner
+                  ? `Volver a sortear · ${activeGiftLabel}`
+                  : `Girar Ruleta · ${activeGiftLabel}`}
               </>
             )}
           </button>
@@ -1832,31 +2015,33 @@ function RaffleAdminSection({
                   subAction: "RESET_RAFFLE",
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-4 py-3 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Listo para otro premio
+              <ChevronRight className="h-4 w-4" />
+              {nextAvailableGift
+                ? `Siguiente (${formatRaffleGiftLabel(nextAvailableGift)})`
+                : "Listo para otro premio"}
             </button>
           )}
         </div>
 
         {raffle.status === "WINNER" && raffle.selectedWinner && (
-          <div className="mt-5 rounded-2xl border border-[#D4AF37]/70 bg-amber-50/50 p-5">
-            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#C8102E]">
+          <div className="mt-4 rounded-2xl border-2 border-[#D4AF37]/75 bg-amber-50/55 p-5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-[0.14em] text-[#C8102E]">
               <Trophy className="h-4 w-4" />
-              Ganador registrado en Historial de Premios
+              Ganador del {activeGiftLabel} · Registrado en Historial
             </div>
             <p className="mt-1.5 font-display text-2xl font-extrabold tracking-[-0.02em] text-slate-900">
               {raffle.selectedWinner.playerName}
             </p>
             <p className="mt-0.5 text-xs text-slate-600">
               {raffle.selectedWinner.department} · Premio:{" "}
-              <strong>{raffle.prizeName}</strong>
+              <strong>{raffle.prizeName || activeGiftLabel}</strong>
             </p>
           </div>
         )}
 
-        <div className="flex items-center gap-2 pt-2 text-xs text-slate-400">
+        <div className="flex items-center gap-2 pt-1 text-xs text-slate-400">
           <Users className="h-3.5 w-3.5" />
           <span>
             Todos los jugadores conectados ven automáticamente su boleto digital

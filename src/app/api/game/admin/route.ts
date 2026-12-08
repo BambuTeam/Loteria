@@ -21,6 +21,7 @@ import {
   runRaffleAdminAction,
   runTriviaAdminAction,
   setActiveModule,
+  type RaffleAdminSubAction,
   type TriviaAdminSubAction,
   type TriviaQuestionPayload,
 } from "@/lib/partyModulesRepository";
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
       songIndex?: number;
       teamNumber?: TeamNumber;
       delta?: number;
+      giftNumber?: number;
       prizeName?: string;
       excludePreviousWinners?: boolean;
     };
@@ -360,11 +362,8 @@ export async function POST(request: NextRequest) {
         }
         const state = await runRaffleAdminAction({
           gameId,
-          subAction: body.subAction as
-            | "UPDATE_SETTINGS"
-            | "SPIN_RAFFLE"
-            | "REVEAL_RAFFLE_WINNER"
-            | "RESET_RAFFLE",
+          subAction: body.subAction as RaffleAdminSubAction,
+          giftNumber: body.giftNumber,
           prizeName: body.prizeName,
           excludePreviousWinners: body.excludePreviousWinners,
         });

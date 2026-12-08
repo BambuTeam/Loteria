@@ -68,6 +68,7 @@ export interface TriviaPlayerAnswer {
   department: string;
   optionIndex: number;
   answeredAt: number;
+  responseTimeMs?: number;
   isCorrect: boolean;
   pointsAwarded: number;
 }
@@ -78,12 +79,15 @@ export interface TriviaScoreEntry {
   department: string;
   points: number;
   correctCount: number;
+  totalCorrectTimeMs: number;
 }
 
 export interface TriviaModuleState {
   status: "IDLE" | "QUESTION" | "REVEAL" | "LEADERBOARD";
   currentQuestionIndex: number;
   questionStartedAt: number | null;
+  /** Alias of server-side question open timestamp for speed scoring */
+  questionOpenedAt?: number | null;
   durationSec: number;
   questions: TriviaQuestion[];
   /** Tracks default question bank version so legacy unmodified banks auto-upgrade */
@@ -150,9 +154,19 @@ export interface RaffleParticipant {
   cartonNumber?: number;
 }
 
+export interface RaffleGiftWinner {
+  giftNumber: number;
+  playerId: string;
+  playerName: string;
+  department?: string;
+  wonAt: number;
+}
+
 export interface RaffleModuleState {
   status: "IDLE" | "SPINNING" | "WINNER";
   prizeName: string;
+  currentRaffleGiftNumber: number;
+  raffleWinners: Record<number, RaffleGiftWinner>;
   excludePreviousWinners: boolean;
   spinId: string | null;
   spinStartedAt: number | null;

@@ -1,9 +1,37 @@
-import type { TriviaQuestion } from "@/types/game";
+import type { TriviaQuestion, TriviaScoreEntry } from "@/types/game";
 
 export type { TriviaQuestion };
 
 export const TRIVIA_BANK_VERSION = 2;
 export const DEFAULT_TRIVIA_TIME_LIMIT_SEC = 20;
+
+/**
+ * Strict Trivia podium tiebreaker comparator:
+ * 1. Highest total score (`points` desc — base 1,000 + up to 500 speed bonus)
+ * 2. Highest number of correct answers (`correctCount` desc)
+ * 3. Lowest cumulative correct response time (`totalCorrectTimeMs` asc)
+ */
+export function compareTriviaScores(
+  a: TriviaScoreEntry,
+  b: TriviaScoreEntry
+): number {
+  if (b.points !== a.points) return b.points - a.points;
+  if (b.correctCount !== a.correctCount) {
+    return b.correctCount - a.correctCount;
+  }
+  const timeA = Number.isFinite(a.totalCorrectTimeMs)
+    ? a.totalCorrectTimeMs
+    : Number.MAX_SAFE_INTEGER;
+  const timeB = Number.isFinite(b.totalCorrectTimeMs)
+    ? b.totalCorrectTimeMs
+    : Number.MAX_SAFE_INTEGER;
+  return timeA - timeB;
+}
+
+export function formatTriviaTimeSec(totalMs?: number | null): string {
+  const safeMs = Math.max(0, Number(totalMs) || 0);
+  return `${(safeMs / 1000).toFixed(1)}s`;
+}
 
 const LEGACY_DEFAULT_IDS = [
   "trv-1",

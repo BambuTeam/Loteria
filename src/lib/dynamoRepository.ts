@@ -27,6 +27,7 @@ import {
   normalizeActiveModule,
   normalizePartyModules,
 } from "@/lib/partyDefaults";
+import { compareTriviaScores } from "@/lib/triviaQuestions";
 import { generateId, sanitizeName } from "@/lib/utils";
 import {
   ALLOWED_REACTION_EMOJIS,
@@ -702,7 +703,7 @@ export async function getGameState(
     ...normalizedModules.trivia,
     officialLeaderboard: Object.values(normalizedModules.trivia.scores)
       .filter((entry) => !ineligibleIds.has(entry.playerId))
-      .sort((a, b) => b.points - a.points),
+      .sort(compareTriviaScores),
   };
 
   const visiblePlayers = includeAdminFields
