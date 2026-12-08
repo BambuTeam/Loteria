@@ -50,7 +50,7 @@ export function useSynchronizedSongPlayer({
   songId,
   triggerAtMs,
   stoppedAtMs,
-  maxDurationMs = 16_000,
+  maxDurationMs = 19_500,
   externalMuted = false,
 }: SynchronizedSongPlayerOptions): SynchronizedSongPlayerState {
   const [isPlaying, setIsPlaying] = useState(false);

@@ -668,7 +668,7 @@ function GuessSongPlayerControl({
     songId: effectiveAudioSongId,
     triggerAtMs: effectiveAudioTriggerAtMs,
     stoppedAtMs: guessSong.audioStoppedAtMs,
-    maxDurationMs: 16_000,
+    maxDurationMs: 19_500,
   });
 
   const theme = teamNumber ? TEAM_THEMES[teamNumber] : null;

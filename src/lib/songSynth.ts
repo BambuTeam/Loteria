@@ -790,7 +790,7 @@ export function preloadSongAudio(songId: number, audioUrl?: string): void {
 
   const song = getSongById(songId);
   const resolvedUrl =
-    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3?v=4`;
+    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3?v=5`;
   if (mp3FailedSet.has(resolvedUrl)) return;
 
   preloadingInFlight.add(songId);
@@ -856,7 +856,7 @@ export async function playSongCelebration(
 
   const song = getSongById(songId);
   const resolvedUrl =
-    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3?v=4`;
+    audioUrl ?? song?.audioUrl ?? `/audio/canciones/${songId}.mp3?v=5`;
   const preloadedSrc = preloadedBlobUrls.get(songId);
 
   if (!preloadedSrc && mp3FailedSet.has(resolvedUrl)) {
