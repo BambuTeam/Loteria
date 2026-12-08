@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Automatic Vocal Onset Detector, 15s Clipper & Web Audio Optimizer
-for Grupo Tritech "Adivina la Canción" (GUESS_SONG).
+Backup, Automatic Vocal Onset Detection & Web Mastering for Grupo Tritech
+"Adivina la Canción" (GUESS_SONG).
 
-- Scans `audio/canciones` (fallback `public/audio/canciones`) for 1.mp3..12.mp3
-- Analyzes the first 60s of each track with a 300-3400 Hz human-voice bandpass
-  filter, computing 0.25s RMS energy envelope and spectral flux
-- Finds the first sustained vocal onset (>= 1.5s above 72nd percentile within 2s..55s),
-  backs off 0.35s for a natural first syllable, trims exactly 15.0s
-- Applies EBU R128 loudness normalization (loudnorm=I=-14:TP=-1.5:LRA=11),
-  0.35s fade-in and 1.2s fade-out, and exports 44.1 kHz / 96 kbps MP3s to
-  `public/canciones-audio/1.mp3` .. `12.mp3`
+1. Backs up original MP3 files from `public/audio/canciones/` into
+   `_backup_canciones_orig/` (gitignored) before overwriting.
+2. Analyzes the first 65 seconds of each track using a 300-3400 Hz human-voice
+   bandpass filter, computing 0.25s RMS energy and spectral contrast.
+3. Ignores instrumental intros (first 2.5s and low-vocal passages), finds the
+   first sustained vocal onset (>= 1.5s above 72nd percentile), backs off 0.40s,
+   trims exactly 15.0s, applies EBU R128 loudnorm + fade-in/out, and exports
+   44.1 kHz / 96 kbps MP3s (~175 KB each) to `public/audio/canciones/1..12.mp3`.
 """
 
 from __future__ import annotations
@@ -25,11 +25,8 @@ import numpy as np
 from scipy.signal import butter, sosfiltfilt, stft
 
 ROOT = Path(__file__).resolve().parent.parent
-CANDIDATE_SOURCE_DIRS = [
-    ROOT / "audio" / "canciones",
-    ROOT / "public" / "audio" / "canciones",
-]
-OUTPUT_DIR = ROOT / "public" / "canciones-audio"
+AUDIO_DIR = ROOT / "public" / "audio" / "canciones"
+BACKUP_DIR = ROOT / "_backup_canciones_orig"
 
 SONG_CATALOG: list[tuple[int, str, str]] = [
     (1, "Last Christmas", "Wham!"),
@@ -47,12 +44,12 @@ SONG_CATALOG: list[tuple[int, str, str]] = [
 ]
 
 SAMPLE_RATE = 22050
-ANALYSIS_SECONDS = 60.0
+ANALYSIS_SECONDS = 65.0
 WINDOW_SEC = 0.25
-SEARCH_MIN_SEC = 2.0
-SEARCH_MAX_SEC = 55.0
+SEARCH_MIN_SEC = 2.5
+SEARCH_MAX_SEC = 60.0
 SUSTAIN_SEC = 1.5
-BACKOFF_SEC = 0.35
+BACKOFF_SEC = 0.40
 CLIP_DURATION_SEC = 15.0
 
 
@@ -80,19 +77,9 @@ def find_ffprobe(ffmpeg_exe: str) -> str | None:
     return str(sibling) if sibling.exists() else None
 
 
-def resolve_source_dir() -> Path:
-    for candidate in CANDIDATE_SOURCE_DIRS:
-        if candidate.is_dir() and any(candidate.glob("*.mp3")):
-            return candidate
-    raise FileNotFoundError(
-        "No se encontraron archivos .mp3 en audio/canciones ni en public/audio/canciones."
-    )
-
-
 def decode_mono_pcm(
     ffmpeg_exe: str, input_path: Path, max_seconds: float
 ) -> np.ndarray:
-    """Decode up to `max_seconds` of audio to mono float32 PCM at SAMPLE_RATE."""
     cmd = [
         ffmpeg_exe,
         "-v",
@@ -110,8 +97,7 @@ def decode_mono_pcm(
         "pipe:1",
     ]
     proc = subprocess.run(cmd, capture_output=True, check=True)
-    samples = np.frombuffer(proc.stdout, dtype=np.float32)
-    return samples
+    return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
 def get_audio_duration(ffprobe_exe: str | None, audio_path: Path) -> float:
@@ -136,18 +122,16 @@ def get_audio_duration(ffprobe_exe: str | None, audio_path: Path) -> float:
 
 def detect_vocal_onset(samples: np.ndarray, total_duration: float) -> float:
     """
-    Detect the first sustained vocal onset in [2.0s, 55.0s]:
-    1. 4th-order Butterworth bandpass filter (300 Hz - 3400 Hz) targeting human voice.
-    2. Compute 0.25s window RMS energy and positive vocal-band spectral flux.
-    3. Combine normalized vocal RMS (75%) + spectral flux (25%) while enforcing
-       that vocal-band RMS exceeds the 72nd percentile of the search window
-       sustained for at least 1.5s (6 consecutive 0.25s windows).
-    4. Back off 0.35s before the detected point for a natural first syllable.
+    Detect the first sustained vocal onset in [2.5s, 60.0s]:
+    - 4th-order Butterworth bandpass (300 Hz - 3400 Hz) for human voice
+    - 0.25s window RMS energy + vocal-band spectral contrast (peak vs valley dB)
+    - First sustained region (>= 1.5s) where vocal RMS exceeds 72nd percentile
+      with harmonic vocal spectral contrast present
+    - Back off 0.40s for a clean, natural first syllable
     """
-    if len(samples) < int(SAMPLE_RATE * 4):
+    if len(samples) < int(SAMPLE_RATE * 5):
         return 0.0
 
-    # Bandpass filter focused on human voice formants (300 Hz - 3400 Hz)
     sos = butter(
         4, [300.0, 3400.0], btype="bandpass", fs=SAMPLE_RATE, output="sos"
     )
@@ -155,15 +139,15 @@ def detect_vocal_onset(samples: np.ndarray, total_duration: float) -> float:
 
     win_samples = int(SAMPLE_RATE * WINDOW_SEC)
     n_windows = len(vocal_signal) // win_samples
-    if n_windows < 12:
+    if n_windows < 14:
         return 0.0
 
-    trimmed = vocal_signal[: n_windows * win_samples].reshape(
+    frames = vocal_signal[: n_windows * win_samples].reshape(
         n_windows, win_samples
     )
-    rms = np.sqrt(np.mean(trimmed**2, axis=1) + 1e-12)
+    rms = np.sqrt(np.mean(frames**2, axis=1) + 1e-12)
 
-    # Vocal-band spectral flux on 0.25s frames
+    # Compute vocal-band spectral contrast (90th vs 15th percentile magnitude in dB)
     freqs, _, Zxx = stft(
         vocal_signal[: n_windows * win_samples],
         fs=SAMPLE_RATE,
@@ -172,14 +156,15 @@ def detect_vocal_onset(samples: np.ndarray, total_duration: float) -> float:
         boundary=None,
     )
     vocal_mask = (freqs >= 300.0) & (freqs <= 3400.0)
-    mag = np.abs(Zxx[vocal_mask, :n_windows])
-    diff = np.diff(mag, axis=1, prepend=mag[:, :1])
-    flux = np.mean(np.maximum(diff, 0.0), axis=0)
-    if len(flux) < n_windows:
-        flux = np.pad(flux, (0, n_windows - len(flux)))
-    flux = flux[:n_windows]
+    mag = np.abs(Zxx[vocal_mask, :n_windows]) + 1e-12
+    mag_db = 20.0 * np.log10(mag)
+    peak_db = np.percentile(mag_db, 90, axis=0)
+    valley_db = np.percentile(mag_db, 15, axis=0)
+    contrast = peak_db - valley_db
+    if len(contrast) < n_windows:
+        contrast = np.pad(contrast, (0, n_windows - len(contrast)))
+    contrast = contrast[:n_windows]
 
-    # Define valid search bounds [2.0s, min(55.0s, total_duration - clip)]
     max_start_allowed = max(SEARCH_MIN_SEC, total_duration - CLIP_DURATION_SEC)
     search_end_sec = min(SEARCH_MAX_SEC, max_start_allowed)
 
@@ -189,44 +174,44 @@ def detect_vocal_onset(samples: np.ndarray, total_duration: float) -> float:
         return 0.0
 
     segment_rms = rms[min_idx : max_idx + 1]
-    segment_flux = flux[min_idx : max_idx + 1]
+    segment_contrast = contrast[min_idx : max_idx + 1]
 
-    # Smooth lightly across 2 windows (0.5s) to ignore tiny single-frame transients
     rms_p72 = float(np.percentile(segment_rms, 72))
-    flux_p50 = float(np.percentile(segment_flux, 50))
+    contrast_p40 = float(np.percentile(segment_contrast, 40))
 
-    sustain_windows = max(1, int(round(SUSTAIN_SEC / WINDOW_SEC)))  # 6 windows = 1.5s
+    sustain_windows = max(1, int(round(SUSTAIN_SEC / WINDOW_SEC)))  # 6 x 0.25s = 1.5s
 
     detected_idx: int | None = None
 
-    # Primary pass: sustained >= 1.5s above 72nd percentile of vocal-band RMS
-    # with vocal spectral activity present
+    # Primary pass: sustained >= 1.5s above 72nd percentile of vocal RMS
+    # with clear vocal spectral contrast
     for i in range(min_idx, max_idx - sustain_windows + 2):
-        window_rms = rms[i : i + sustain_windows]
-        window_flux = flux[i : i + sustain_windows]
-        if np.all(window_rms >= rms_p72) and np.mean(window_flux) >= flux_p50 * 0.6:
+        w_rms = rms[i : i + sustain_windows]
+        w_contrast = contrast[i : i + sustain_windows]
+        if np.all(w_rms >= rms_p72) and float(np.mean(w_contrast)) >= contrast_p40:
             detected_idx = i
             break
 
-    # Fallback pass 1: allow at most 1 brief breath dip inside the 1.5s vocal phrase
+    # Fallback pass 1: allow at most 1 brief breath dip within the 1.5s window
     if detected_idx is None:
         for i in range(min_idx, max_idx - sustain_windows + 2):
-            window_rms = rms[i : i + sustain_windows]
-            above_count = int(np.sum(window_rms >= rms_p72))
-            if above_count >= sustain_windows - 1 and float(np.mean(window_rms)) >= rms_p72:
+            w_rms = rms[i : i + sustain_windows]
+            above_count = int(np.sum(w_rms >= rms_p72))
+            if above_count >= sustain_windows - 1 and float(np.mean(w_rms)) >= rms_p72:
                 detected_idx = i
                 break
 
-    # Fallback pass 2: highest combined vocal RMS + spectral flux window
+    # Fallback pass 2: highest combined vocal RMS + spectral contrast window
     if detected_idx is None:
         rms_norm = segment_rms / (np.max(segment_rms) + 1e-12)
-        flux_norm = segment_flux / (np.max(segment_flux) + 1e-12)
-        score = 0.75 * rms_norm + 0.25 * flux_norm
+        c_min = float(np.min(segment_contrast))
+        c_span = float(np.max(segment_contrast) - c_min) + 1e-12
+        contrast_norm = (segment_contrast - c_min) / c_span
+        score = 0.75 * rms_norm + 0.25 * contrast_norm
         detected_idx = min_idx + int(np.argmax(score))
 
     detected_sec = detected_idx * WINDOW_SEC
     start_sec = max(0.0, detected_sec - BACKOFF_SEC)
-    # Ensure we still have a full 15s clip available
     start_sec = min(start_sec, max(0.0, total_duration - CLIP_DURATION_SEC))
     return round(start_sec, 2)
 
@@ -234,7 +219,7 @@ def detect_vocal_onset(samples: np.ndarray, total_duration: float) -> float:
 def trim_and_master_mp3(
     ffmpeg_exe: str, input_path: Path, output_path: Path, start_sec: float
 ) -> None:
-    """Trim 15.0s from start_sec, apply loudnorm + fades, export 44.1kHz 96kbps MP3."""
+    tmp_path = output_path.with_suffix(".tmp.mp3")
     filter_chain = (
         "loudnorm=I=-14:TP=-1.5:LRA=11,"
         "afade=t=in:st=0:d=0.35,"
@@ -263,62 +248,65 @@ def trim_and_master_mp3(
         "1",
         "-map_metadata",
         "-1",
-        str(output_path),
+        str(tmp_path),
     ]
     subprocess.run(cmd, check=True)
+    tmp_path.replace(output_path)
 
 
 def main() -> int:
     ffmpeg_exe = find_ffmpeg()
     ffprobe_exe = find_ffprobe(ffmpeg_exe)
-    source_dir = resolve_source_dir()
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    print(f"Origen detectado : {source_dir}")
-    print(f"Destino optimizado: {OUTPUT_DIR}")
+    if not AUDIO_DIR.is_dir():
+        raise FileNotFoundError(f"No existe la carpeta {AUDIO_DIR}")
+
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
+    print(f"Carpeta destino : {AUDIO_DIR}")
+    print(f"Respaldo orig.  : {BACKUP_DIR}")
     print()
 
-    rows: list[tuple[str, str, str, float, float, float]] = []
+    rows: list[tuple[int, str, float, float, float]] = []
     total_kb = 0.0
 
     for song_id, title, artist in SONG_CATALOG:
-        src_file = source_dir / f"{song_id}.mp3"
-        if not src_file.exists():
-            print(f"[AVISO] Falta {src_file.name} ({title} - {artist})", file=sys.stderr)
-            continue
+        target_file = AUDIO_DIR / f"{song_id}.mp3"
+        backup_file = BACKUP_DIR / f"{song_id}.mp3"
 
+        # Preserve originals in _backup_canciones_orig/ before overwriting
+        if not backup_file.exists():
+            if not target_file.exists():
+                print(
+                    f"[AVISO] Falta {target_file.name} ({title} - {artist})",
+                    file=sys.stderr,
+                )
+                continue
+            shutil.copy2(target_file, backup_file)
+
+        src_file = backup_file
         total_dur = get_audio_duration(ffprobe_exe, src_file)
         samples = decode_mono_pcm(ffmpeg_exe, src_file, ANALYSIS_SECONDS)
         start_sec = detect_vocal_onset(samples, total_dur)
 
-        out_file = OUTPUT_DIR / f"{song_id}.mp3"
-        trim_and_master_mp3(ffmpeg_exe, src_file, out_file, start_sec)
+        trim_and_master_mp3(ffmpeg_exe, src_file, target_file, start_sec)
 
-        out_dur = get_audio_duration(ffprobe_exe, out_file)
-        size_kb = out_file.stat().st_size / 1024.0
+        out_dur = get_audio_duration(ffprobe_exe, target_file)
+        size_kb = target_file.stat().st_size / 1024.0
         total_kb += size_kb
 
-        rows.append(
-            (
-                f"{song_id}.mp3",
-                src_file.name,
-                f"{title} ({artist})",
-                start_sec,
-                out_dur,
-                size_kb,
-            )
-        )
+        rows.append((song_id, f"{title} ({artist})", start_sec, out_dur, size_kb))
 
     header = (
-        f"{'Salida':<8} | {'Original':<8} | {'Canción':<46} | "
-        f"{'Inicio (s)':>10} | {'Dur. (s)':>8} | {'Peso (KB)':>9}"
+        f"{'#':<3} | {'Canción':<46} | "
+        f"{'start_sec (s)':>13} | {'Dur. (s)':>8} | {'Peso (KB)':>9}"
     )
     print(header)
     print("-" * len(header))
-    for out_name, orig_name, label, start_sec, dur, kb in rows:
+    for song_id, label, start_sec, dur, kb in rows:
         print(
-            f"{out_name:<8} | {orig_name:<8} | {label:<46} | "
-            f"{start_sec:>10.2f} | {dur:>8.2f} | {kb:>9.1f}"
+            f"{song_id:<3} | {label:<46} | "
+            f"{start_sec:>13.2f} | {dur:>8.2f} | {kb:>9.1f}"
         )
     print("-" * len(header))
     print(
