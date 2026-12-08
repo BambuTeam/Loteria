@@ -829,46 +829,46 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   return (
     <div className="min-h-dvh bg-[#F8FAFC] pb-12">
       {/* A. Single Clean Studio Top Bar (h-16, 1 row) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-          {/* Left: Official Logo + Live Room Status */}
-          <div className="flex min-w-0 items-center gap-3">
+      <header className="sticky top-0 z-40 h-16 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
+          {/* Left: Official Logo + Compact Live Status */}
+          <div className="flex shrink-0 items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={initialAssets.brand.officialLogo}
               alt="Grupo Tritech"
               className="h-7 w-auto shrink-0 object-contain"
             />
-            <div className="hidden h-5 w-px bg-slate-200 sm:block" />
-            <div className="hidden items-center gap-2 rounded-full border border-slate-200/80 bg-[#F8FAFC] px-3 py-1 text-xs font-semibold sm:inline-flex">
+            <div className="hidden h-5 w-px shrink-0 bg-slate-200 lg:block" />
+            <div className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-slate-200/80 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 lg:inline-flex">
               <span
                 className={cn(
-                  "h-2 w-2 rounded-full",
+                  "h-2 w-2 shrink-0 rounded-full",
                   connectionStatus === "connected"
-                    ? "bg-emerald-500"
+                    ? "animate-pulse bg-emerald-500"
                     : connectionStatus === "offline"
                       ? "bg-[#C8102E]"
-                      : "bg-amber-400 animate-pulse"
+                      : "animate-pulse bg-amber-400"
                 )}
               />
-              <span className="text-slate-700">
+              <span>
                 {connectionStatus === "connected" ? "En vivo" : "Conectando"}
               </span>
               <span className="text-slate-300">·</span>
-              <span className="font-display font-bold tabular-nums text-[#022C70]">
-                {playersList.length}{" "}
-                <span className="hidden xl:inline font-sans font-medium text-slate-500">
-                  {playersList.length === 1 ? "conectado" : "conectados"}
-                </span>
+              <span className="font-display font-bold tabular-nums text-slate-900">
+                {playersList.length}
+              </span>
+              <span className="hidden text-slate-500 xl:inline">
+                {playersList.length === 1 ? "conectado" : "conectados"}
               </span>
             </div>
           </div>
 
-          {/* Center: Clean Segmented Control for Active Live Module */}
+          {/* Center: Clean Segmented Control for Active Live Module (zero scrollbar, zero clipping) */}
           {meta && (
             <nav
               aria-label="Dinámica activa"
-              className="flex max-w-[52vw] items-center overflow-x-auto rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-1 sm:max-w-none"
+              className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-slate-100/90 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {(
                 [
@@ -886,15 +886,15 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                     disabled={actionBusy}
                     onClick={() => handleSelectActiveModule(id)}
                     className={cn(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold transition",
+                      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-semibold transition",
                       isActive
-                        ? "bg-white text-[#022C70] shadow-sm"
-                        : "text-slate-500 hover:text-slate-900"
+                        ? "bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80"
+                        : "text-slate-600 hover:text-slate-900"
                     )}
                   >
                     <Icon
                       className={cn(
-                        "h-3.5 w-3.5",
+                        "h-3.5 w-3.5 shrink-0",
                         isActive ? "text-[#1D4ED8]" : "text-slate-400"
                       )}
                     />
@@ -905,7 +905,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
             </nav>
           )}
 
-          {/* Right: Strictly 3 Essential Studio Actions */}
+          {/* Right: Compact Aligned Studio Actions */}
           <div className="flex shrink-0 items-center gap-2">
             {meta && (
               <>
@@ -914,30 +914,23 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                   disabled={actionBusy}
                   onClick={handleToggleProjectorFocusMode}
                   aria-pressed={meta.projectorFocusMode}
-                  title={
-                    meta.projectorFocusMode
-                      ? "Proyector: Escenario Expandido (activo — clic para mostrar paneles laterales)"
-                      : "Proyector: Paneles visibles (clic para activar Escenario Expandido)"
-                  }
+                  title="Expandir escenario en Proyector"
                   className={cn(
-                    "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition disabled:opacity-50",
+                    "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50",
                     meta.projectorFocusMode
-                      ? "border-blue-200 bg-blue-50/70 text-[#022C70] hover:bg-blue-50"
-                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                      ? "border-blue-200/90 bg-blue-50/60 text-slate-900 hover:bg-blue-50"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                   )}
                 >
                   {meta.projectorFocusMode ? (
-                    <PanelRightClose className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                    <PanelRightClose className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
                   ) : (
-                    <PanelRightOpen className="h-3.5 w-3.5 text-slate-500" />
+                    <PanelRightOpen className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                   )}
-                  <span className="hidden xl:inline">
-                    Proyector: Escenario Expandido
-                  </span>
-                  <span className="hidden md:inline xl:hidden">Escenario</span>
+                  <span className="hidden sm:inline">Escenario</span>
                   <span
                     className={cn(
-                      "rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                      "rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none",
                       meta.projectorFocusMode
                         ? "bg-[#1D4ED8] text-white"
                         : "bg-slate-100 text-slate-500"
@@ -950,30 +943,30 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 <button
                   type="button"
                   onClick={() => setIsQrModalOpen(true)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                  title={
+                    meta.qrVisible
+                      ? "QR visible en proyector"
+                      : "QR oculto en proyector"
+                  }
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
-                  <QrCode className="h-3.5 w-3.5 text-[#022C70]" />
-                  <span className="hidden md:inline">QR de Acceso</span>
+                  <QrCode className="h-3.5 w-3.5 shrink-0 text-[#0B2A5B]" />
+                  <span className="hidden sm:inline">QR</span>
                   <span
                     className={cn(
-                      "h-1.5 w-1.5 rounded-full",
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
                       meta.qrVisible ? "bg-emerald-500" : "bg-slate-300"
                     )}
-                    title={
-                      meta.qrVisible
-                        ? "QR visible en proyector"
-                        : "QR oculto en proyector"
-                    }
                   />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenProjector}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8]"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0B2A5B] px-3.5 py-1.5 font-display text-xs font-semibold text-white shadow-xs transition hover:bg-[#092147]"
                 >
                   <span>Proyector</span>
-                  <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
                 </button>
               </>
             )}
