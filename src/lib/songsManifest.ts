@@ -74,7 +74,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Villancico Tradicional",
     aliases: ["noche de paz"],
     stickerUrl: "/canciones-stickers/8.png",
-    audioUrl: "/audio/canciones/8.mp3?v=5",
+    audioUrl: "/audio/canciones/8.mp3?v=6",
   },
   {
     id: 9,
@@ -110,7 +110,7 @@ export const SONGS_MANIFEST: readonly GuessSongItem[] = [
     artist: "Luis Aguilé",
     aliases: ["ven a mi casa esta navidad", "ven a mi casa"],
     stickerUrl: "/canciones-stickers/12.png",
-    audioUrl: "/audio/canciones/12.mp3?v=5",
+    audioUrl: "/audio/canciones/12.mp3?v=6",
   },
 ] as const;
 
