@@ -5,6 +5,7 @@ import { getSongById } from "@/lib/songsManifest";
 import {
   type CelebrationPlaybackMode,
   playSongCelebration,
+  preloadSongAudio,
   setSongCelebrationMuted,
   stopSongCelebration,
   unlockSongAudio,
@@ -17,6 +18,8 @@ export function unlockSynchronizedAudio(): void {
 export interface SynchronizedSongPlayerOptions {
   /** Whether playback should be active (e.g., activeModule === "GUESS_SONG") */
   active: boolean;
+  /** Currently selected song ID to silently preload into RAM while WAITING/OPEN/BUZZED */
+  preloadSongId?: number | string | null;
   /** Song ID to play (numeric or stringified from DynamoDB) */
   songId: number | string | null;
   /** Server timestamp when this audio cue or reveal was triggered */
@@ -43,10 +46,11 @@ export interface SynchronizedSongPlayerState {
 
 export function useSynchronizedSongPlayer({
   active,
+  preloadSongId = null,
   songId,
   triggerAtMs,
   stoppedAtMs,
-  maxDurationMs = 20_000,
+  maxDurationMs = 16_000,
   externalMuted = false,
 }: SynchronizedSongPlayerOptions): SynchronizedSongPlayerState {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -106,6 +110,15 @@ export function useSynchronizedSongPlayer({
     },
     [maxDurationMs]
   );
+
+  // Silently preload active song MP3 while players are guessing for 0 ms reveal playback
+  useEffect(() => {
+    if (!active || preloadSongId === null || preloadSongId === undefined) return;
+    const numericId = Number(preloadSongId);
+    if (!Number.isFinite(numericId)) return;
+    const song = getSongById(numericId);
+    preloadSongAudio(numericId, song?.audioUrl);
+  }, [active, preloadSongId]);
 
   // Stop immediately when leaving module
   useEffect(() => {

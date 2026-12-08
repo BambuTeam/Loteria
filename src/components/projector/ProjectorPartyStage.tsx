@@ -421,10 +421,11 @@ function GuessSongProjectorView({
 
   const syncedAudio = useSynchronizedSongPlayer({
     active: true,
+    preloadSongId: currentSong?.id ?? null,
     songId: effectiveAudioSongId,
     triggerAtMs: effectiveAudioTriggerAtMs,
     stoppedAtMs: guessSong.audioStoppedAtMs,
-    maxDurationMs: 20_000,
+    maxDurationMs: 16_000,
     externalMuted: !soundEnabled,
   });
 

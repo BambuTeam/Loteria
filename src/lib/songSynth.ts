@@ -411,7 +411,9 @@ let playbackToken = 0;
 let activeOscillators: OscillatorNode[] = [];
 let activeBufferSources: AudioBufferSourceNode[] = [];
 let activeTimers: number[] = [];
-const mp3ExistsCache = new Map<string, boolean>();
+const preloadedBlobUrls = new Map<number, string>();
+const preloadingInFlight = new Set<number>();
+const mp3FailedSet = new Set<string>();
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -782,30 +784,54 @@ function startSynthArrangement(
 }
 
 // ============================================================================
-// Hybrid Entry Point: Try Optional MP3 First -> Automatic Web Audio Synth Fallback
+// Silent Zero-Latency Preloader + MP3-First Hybrid Playback (Synth Fallback)
 // ============================================================================
 
-async function checkMp3Exists(url: string): Promise<boolean> {
-  if (mp3ExistsCache.has(url)) {
-    return mp3ExistsCache.get(url) === true;
-  }
-  try {
-    const res = await fetch(url, { method: "HEAD", cache: "force-cache" });
-    const contentType = res.headers.get("content-type") ?? "";
-    const ok = res.ok && !contentType.includes("text/html");
-    mp3ExistsCache.set(url, ok);
-    return ok;
-  } catch {
-    mp3ExistsCache.set(url, false);
-    return false;
-  }
+/**
+ * Silently preloads the tiny (~176 KB) optimized MP3 for the active song into
+ * an in-memory Blob URL while players are in WAITING / OPEN / BUZZED, so playback
+ * starts with ~0 ms latency the instant the song is revealed.
+ */
+export function preloadSongAudio(songId: number, audioUrl?: string): void {
+  if (typeof window === "undefined") return;
+  if (!Number.isFinite(songId) || songId <= 0) return;
+  if (preloadedBlobUrls.has(songId) || preloadingInFlight.has(songId)) return;
+
+  const song = getSongById(songId);
+  const resolvedUrl =
+    audioUrl ?? song?.audioUrl ?? `/canciones-audio/${songId}.mp3?v=2`;
+  if (mp3FailedSet.has(resolvedUrl)) return;
+
+  preloadingInFlight.add(songId);
+  fetch(resolvedUrl, { cache: "force-cache" })
+    .then(async (res) => {
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok || contentType.includes("text/html")) {
+        mp3FailedSet.add(resolvedUrl);
+        return;
+      }
+      const blob = await res.blob();
+      if (blob.size < 1024) {
+        mp3FailedSet.add(resolvedUrl);
+        return;
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      preloadedBlobUrls.set(songId, objectUrl);
+    })
+    .catch(() => {
+      // Ignore transient network errors; live playback will retry or fall back to synth
+    })
+    .finally(() => {
+      preloadingInFlight.delete(songId);
+    });
 }
 
 /**
  * Plays a song celebration across `/proyector` or connected player phones:
- * 1. Checks if `/canciones-audio/<id>.mp3` exists and plays it with 400ms fade-in.
- * 2. If the MP3 is not present or fails, seamlessly launches the Web Audio API
- *    polyphonic holiday celesta/bell synthesizer arrangement (~10-12s).
+ * 1. Prioritizes the real optimized MP3 (from RAM preloaded Blob URL for 0 ms
+ *    latency, or directly from `/canciones-audio/<id>.mp3?v=2`).
+ * 2. Only falls back to the Web Audio API polyphonic holiday synthesizer if
+ *    the MP3 is missing or fails to load over the network.
  */
 export async function playSongCelebration(
   songId: number,
@@ -823,28 +849,28 @@ export async function playSongCelebration(
 
   const song = getSongById(songId);
   const resolvedUrl =
-    audioUrl ?? song?.audioUrl ?? `/canciones-audio/${songId}.mp3`;
+    audioUrl ?? song?.audioUrl ?? `/canciones-audio/${songId}.mp3?v=2`;
+  const preloadedSrc = preloadedBlobUrls.get(songId);
 
-  const hasMp3 = await checkMp3Exists(resolvedUrl);
-  if (token !== playbackToken) return;
-
-  if (!hasMp3) {
+  if (!preloadedSrc && mp3FailedSet.has(resolvedUrl)) {
     startSynthArrangement(songId, token, options);
     return;
   }
 
-  // Real MP3 exists -> play with smooth 400ms fade-in and automatic fallback to synth
   const el = getAudioElement();
   if (!el) {
     startSynthArrangement(songId, token, options);
     return;
   }
 
-  const maxDurationMs = options?.maxDurationMs ?? 20_000;
+  const maxDurationMs = options?.maxDurationMs ?? 16_000;
+  const playSrc = preloadedSrc ?? resolvedUrl;
 
   el.onerror = () => {
     if (token !== playbackToken) return;
-    mp3ExistsCache.set(resolvedUrl, false);
+    if (!preloadedSrc) {
+      mp3FailedSet.add(resolvedUrl);
+    }
     startSynthArrangement(songId, token, options);
   };
 
@@ -856,10 +882,11 @@ export async function playSongCelebration(
 
   try {
     el.pause();
-    el.src = resolvedUrl;
+    el.src = playSrc;
     el.currentTime = 0;
     el.muted = currentMuted;
-    el.volume = 0;
+    // Clips already include mastered 0.35s fade-in and 1.2s fade-out
+    el.volume = 1;
 
     const playPromise = el.play();
     if (playPromise && typeof playPromise.then === "function") {
@@ -871,26 +898,6 @@ export async function playSongCelebration(
           }
           audioUnlocked = true;
           options?.onStart?.("mp3");
-
-          // Smooth 400ms fade-in
-          let step = 0;
-          const totalSteps = 16;
-          const fadeId = window.setInterval(() => {
-            if (token !== playbackToken) {
-              window.clearInterval(fadeId);
-              return;
-            }
-            step += 1;
-            try {
-              el.volume = Math.min(1, step / totalSteps);
-            } catch {
-              // Ignore read-only volume on iOS Safari
-            }
-            if (step >= totalSteps) {
-              window.clearInterval(fadeId);
-            }
-          }, 25);
-          activeTimers.push(fadeId);
 
           const stopId = window.setTimeout(() => {
             if (token !== playbackToken) return;
@@ -908,7 +915,9 @@ export async function playSongCelebration(
           if (name === "NotAllowedError") {
             options?.onBlocked?.();
           } else {
-            mp3ExistsCache.set(resolvedUrl, false);
+            if (!preloadedSrc) {
+              mp3FailedSet.add(resolvedUrl);
+            }
             startSynthArrangement(songId, token, options);
           }
         });

@@ -663,10 +663,11 @@ function GuessSongPlayerControl({
 
   const syncedAudio = useSynchronizedSongPlayer({
     active: true,
+    preloadSongId: currentSong?.id ?? null,
     songId: effectiveAudioSongId,
     triggerAtMs: effectiveAudioTriggerAtMs,
     stoppedAtMs: guessSong.audioStoppedAtMs,
-    maxDurationMs: 20_000,
+    maxDurationMs: 16_000,
   });
 
   const theme = teamNumber ? TEAM_THEMES[teamNumber] : null;
