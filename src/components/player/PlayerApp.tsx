@@ -144,6 +144,10 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
   if (session && session.gameId === activeGameId) {
     const meta = gameState?.exists ? gameState.metadata : null;
     const activeModule = meta?.activeModule ?? "LOTERIA";
+    const livePlayer = gameState?.players.find(
+      (p) => p.playerId === session.playerId
+    );
+    const liveTeamNumber = livePlayer?.teamNumber ?? session.teamNumber;
 
     return (
       <AnimatePresence mode="wait">
@@ -158,6 +162,7 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
             <PartyModulePlayerView
               brand={initialAssets.brand}
               session={session}
+              teamNumber={liveTeamNumber}
               activeModule={activeModule}
               modules={meta.modules}
               connectionStatus={connectionStatus}

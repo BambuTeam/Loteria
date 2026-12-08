@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { evaluateLocalWinReadiness, formatWinModeLabel } from "@/lib/gameLogic";
+import { TEAM_THEMES } from "@/lib/partyDefaults";
 import { cn, formatCardNumber, formatPlaceLabel } from "@/lib/utils";
 import type {
   ActiveModule,
@@ -86,7 +87,8 @@ export function LiveSidebarMonitor({
             p.playerName.toLowerCase().includes(q) ||
             p.department.toLowerCase().includes(q) ||
             formatCardNumber(p.cartonNumber).includes(q) ||
-            String(p.cartonNumber).includes(q)
+            String(p.cartonNumber).includes(q) ||
+            (p.teamNumber ? `equipo ${p.teamNumber}`.includes(q) : false)
         )
       : players;
 
@@ -262,6 +264,16 @@ export function LiveSidebarMonitor({
                         <span className="truncate font-display text-xs font-bold text-slate-900">
                           {player.playerName}
                         </span>
+                        {player.teamNumber && (
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-md px-1.5 py-0.5 font-display text-[10px] font-bold text-white",
+                              TEAM_THEMES[player.teamNumber].solidBg
+                            )}
+                          >
+                            Eq. #{player.teamNumber}
+                          </span>
+                        )}
                         {win && (
                           <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                         )}

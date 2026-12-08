@@ -1,17 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  submitBuzzerPress,
-  submitPollVote,
-  submitTriviaAnswer,
-} from "@/lib/partyModulesRepository";
+import { submitTriviaAnswer } from "@/lib/partyModulesRepository";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Player interactive endpoint for live party modules:
+ * Player interactive endpoint for live Trivia answers:
  * - TRIVIA_ANSWER
- * - BUZZER_PRESS
- * - POLL_VOTE
  */
 export async function POST(request: NextRequest) {
   try {
@@ -20,7 +14,6 @@ export async function POST(request: NextRequest) {
       gameId?: string;
       playerId?: string;
       optionIndex?: number;
-      optionKey?: string;
     };
 
     const { action, gameId, playerId } = body;
@@ -43,26 +36,6 @@ export async function POST(request: NextRequest) {
           gameId,
           playerId,
           optionIndex: body.optionIndex,
-        });
-        return NextResponse.json({ ok: true, ...result });
-      }
-
-      case "BUZZER_PRESS": {
-        const result = await submitBuzzerPress({ gameId, playerId });
-        return NextResponse.json({ ok: true, ...result });
-      }
-
-      case "POLL_VOTE": {
-        if (typeof body.optionKey !== "string") {
-          return NextResponse.json(
-            { error: "optionKey es obligatorio." },
-            { status: 400 }
-          );
-        }
-        const result = await submitPollVote({
-          gameId,
-          playerId,
-          optionKey: body.optionKey,
         });
         return NextResponse.json({ ok: true, ...result });
       }

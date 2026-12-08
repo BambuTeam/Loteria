@@ -14,13 +14,18 @@ import {
   toggleHistoricalWinnerPrize,
 } from "@/lib/dynamoRepository";
 import {
-  runBuzzerAdminAction,
-  runPollAdminAction,
+  assignTeamsToPlayers,
+  runGuessSongAdminAction,
   runRaffleAdminAction,
   runTriviaAdminAction,
   setActiveModule,
 } from "@/lib/partyModulesRepository";
-import type { ActiveModule, WinMode, WinnerPlace } from "@/types/game";
+import type {
+  ActiveModule,
+  TeamNumber,
+  WinMode,
+  WinnerPlace,
+} from "@/types/game";
 
 export const dynamic = "force-dynamic";
 
@@ -66,12 +71,9 @@ export async function POST(request: NextRequest) {
             category?: string;
           };
       questionId?: string;
-      promptText?: string;
-      playerName?: string;
-      department?: string;
+      songIndex?: number;
+      teamNumber?: TeamNumber;
       delta?: number;
-      options?: string[];
-      allowConnectedPlayersAsOptions?: boolean;
       prizeName?: string;
       excludePreviousWinners?: boolean;
     };
@@ -269,45 +271,40 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true, state });
       }
 
-      case "BUZZER_ACTION": {
-        if (!gameId || !body.subAction) {
+      case "ASSIGN_TEAMS": {
+        if (!gameId) {
           return NextResponse.json(
-            { error: "gameId y subAction son obligatorios para BUZZER_ACTION." },
+            { error: "gameId es obligatorio para ASSIGN_TEAMS." },
             { status: 400 }
           );
         }
-        const state = await runBuzzerAdminAction({
-          gameId,
-          subAction: body.subAction as
-            | "SET_PROMPT"
-            | "OPEN_BUZZER"
-            | "RESET_BUZZER"
-            | "AWARD_POINTS",
-          promptText: body.promptText,
-          playerId: body.playerId,
-          playerName: body.playerName,
-          department: body.department,
-          delta: body.delta,
-        });
+        const state = await assignTeamsToPlayers(gameId);
         return NextResponse.json({ ok: true, state });
       }
 
-      case "POLL_ACTION": {
+      case "GUESS_SONG_ACTION": {
         if (!gameId || !body.subAction) {
           return NextResponse.json(
-            { error: "gameId y subAction son obligatorios para POLL_ACTION." },
+            {
+              error:
+                "gameId y subAction son obligatorios para GUESS_SONG_ACTION.",
+            },
             { status: 400 }
           );
         }
-        const state = await runPollAdminAction({
+        const state = await runGuessSongAdminAction({
           gameId,
           subAction: body.subAction as
-            | "START_POLL"
-            | "CLOSE_POLL"
-            | "REOPEN_POLL",
-          question: typeof body.question === "string" ? body.question : undefined,
-          options: body.options,
-          allowConnectedPlayersAsOptions: body.allowConnectedPlayersAsOptions,
+            | "SELECT_SONG"
+            | "OPEN_BUZZ"
+            | "REVEAL_SONG"
+            | "MARK_CORRECT"
+            | "PASS_TURN"
+            | "ADJUST_TEAM_SCORE"
+            | "RESET_SCORES",
+          songIndex: body.songIndex,
+          teamNumber: body.teamNumber,
+          delta: body.delta,
         });
         return NextResponse.json({ ok: true, state });
       }

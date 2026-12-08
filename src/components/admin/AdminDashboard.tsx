@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BarChart3,
-  Bell,
   Check,
   ExternalLink,
   Gift,
@@ -16,6 +14,7 @@ import {
   Mic,
   MicOff,
   MoreHorizontal,
+  Music,
   Pencil,
   PlayCircle,
   PlusCircle,
@@ -830,8 +829,7 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 [
                   { id: "LOTERIA", label: "Lotería", icon: PlayCircle },
                   { id: "TRIVIA", label: "Trivia", icon: HelpCircle },
-                  { id: "BUZZER", label: "Timbre", icon: Bell },
-                  { id: "POLL", label: "Encuesta", icon: BarChart3 },
+                  { id: "GUESS_SONG", label: "Adivina la Canción", icon: Music },
                   { id: "RAFFLE", label: "Rifa", icon: Gift },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {

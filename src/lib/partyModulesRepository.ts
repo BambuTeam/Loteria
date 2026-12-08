@@ -4,6 +4,7 @@ import {
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { fisherYatesShuffle } from "@/lib/cartonGenerator";
 import { TABLE_NAME } from "@/lib/dynamodb";
 import {
   EVENT_WINNERS_PK,
@@ -16,19 +17,22 @@ import {
   sanitizeGameId,
 } from "@/lib/dynamoRepository";
 import {
-  createDefaultPartyModules,
+  TEAM_NUMBERS,
+  createEmptyTeamScores,
+  normalizeActiveModule,
   normalizePartyModules,
 } from "@/lib/partyDefaults";
 import { generateId } from "@/lib/utils";
 import type {
   ActiveModule,
-  BuzzerEntry,
   GameMetadataItem,
   GameStateResponse,
+  GuessSongBuzzEntry,
   HistoricalWinnerItem,
   PartyModulesState,
   PlayerItem,
   RaffleParticipant,
+  TeamNumber,
   TriviaPlayerAnswer,
   TriviaQuestion,
 } from "@/types/game";
@@ -36,8 +40,7 @@ import type {
 const VALID_MODULES = new Set<ActiveModule>([
   "LOTERIA",
   "TRIVIA",
-  "BUZZER",
-  "POLL",
+  "GUESS_SONG",
   "RAFFLE",
 ]);
 
@@ -146,7 +149,7 @@ async function persistMetadataModules(params: {
   const doc = getDynamoDocClient();
   const now = Date.now();
   const nextActiveModule =
-    params.activeModule ?? params.meta.activeModule ?? "LOTERIA";
+    params.activeModule ?? normalizeActiveModule(params.meta.activeModule);
 
   if (doc) {
     await doc.send(
@@ -219,7 +222,10 @@ export async function runTriviaAdminAction(params: {
     case "START_QUESTION": {
       const idx =
         typeof params.questionIndex === "number"
-          ? Math.max(0, Math.min(trivia.questions.length - 1, params.questionIndex))
+          ? Math.max(
+              0,
+              Math.min(trivia.questions.length - 1, params.questionIndex)
+            )
           : trivia.currentQuestionIndex;
       const targetQ = trivia.questions[idx];
       if (!targetQ) throw new Error("No hay preguntas configuradas en Trivia.");
@@ -333,7 +339,7 @@ export async function submitTriviaAnswer(params: {
   const modules = normalizePartyModules(meta.modules);
   const trivia = { ...modules.trivia };
 
-  if ((meta.activeModule ?? "LOTERIA") !== "TRIVIA") {
+  if (normalizeActiveModule(meta.activeModule) !== "TRIVIA") {
     throw new Error("El módulo de Trivia no está activo en este momento.");
   }
   if (trivia.status !== "QUESTION") {
@@ -412,259 +418,341 @@ export async function submitTriviaAnswer(params: {
 }
 
 // ============================================================================
-// BUZZER — Admin & Player
+// GUESS_SONG ("Adivina la Canción") — Team Assignment, Admin & Player Buzz Queue
 // ============================================================================
 
-export async function runBuzzerAdminAction(params: {
-  gameId: string;
-  subAction: "SET_PROMPT" | "OPEN_BUZZER" | "RESET_BUZZER" | "AWARD_POINTS";
-  promptText?: string;
-  playerId?: string;
-  playerName?: string;
-  department?: string;
-  delta?: number;
-}): Promise<GameStateResponse> {
-  const { cleanId, pk, meta } = await loadMetadataAndPlayers(params.gameId);
-  const modules = normalizePartyModules(meta.modules);
-  const buzzer = { ...modules.buzzer };
+/**
+ * ASSIGN_TEAMS (Admin):
+ * Randomly shuffles all connected players in `GAME#${gameId}` and assigns them
+ * evenly into teams 1..5 (`1, 2, 3, 4, 5, 1, 2...`), persisting `teamNumber`
+ * on each `PLAYER#${playerId}` item in DynamoDB.
+ */
+export async function assignTeamsToPlayers(
+  gameId: string
+): Promise<GameStateResponse> {
+  const { cleanId, pk, meta, players } = await loadMetadataAndPlayers(gameId);
+  const doc = getDynamoDocClient();
   const now = Date.now();
 
-  switch (params.subAction) {
-    case "SET_PROMPT": {
-      buzzer.promptText = (params.promptText ?? "").trim().slice(0, 180);
-      break;
-    }
+  const shuffled = fisherYatesShuffle(players);
 
-    case "OPEN_BUZZER": {
-      buzzer.status = "OPEN";
-      buzzer.openedAt = now;
-      buzzer.buzzes = [];
-      if (typeof params.promptText === "string") {
-        buzzer.promptText = params.promptText.trim().slice(0, 180);
-      }
-      break;
+  if (doc) {
+    // Update in parallel batches of 25 to avoid throttling on large rooms
+    for (let i = 0; i < shuffled.length; i += 25) {
+      const batch = shuffled.slice(i, i + 25);
+      await Promise.all(
+        batch.map((player, offset) => {
+          const teamNumber = (((i + offset) % 5) + 1) as TeamNumber;
+          return doc.send(
+            new UpdateCommand({
+              TableName: TABLE_NAME,
+              Key: { PK: pk, SK: player.SK },
+              UpdateExpression: "SET teamNumber = :tn, updatedAt = :now",
+              ExpressionAttributeValues: {
+                ":tn": teamNumber,
+                ":now": now,
+              },
+            })
+          );
+        })
+      );
     }
-
-    case "RESET_BUZZER": {
-      buzzer.status = "LOCKED";
-      buzzer.openedAt = null;
-      buzzer.buzzes = [];
-      break;
-    }
-
-    case "AWARD_POINTS": {
-      if (!params.playerId || typeof params.delta !== "number") {
-        throw new Error("playerId y delta son obligatorios.");
-      }
-      const prev = buzzer.scores[params.playerId] ?? {
-        playerId: params.playerId,
-        playerName: params.playerName || "Participante",
-        department: params.department || "General",
-        points: 0,
-      };
-      buzzer.scores = {
-        ...buzzer.scores,
-        [params.playerId]: {
-          ...prev,
-          playerName: params.playerName || prev.playerName,
-          department: params.department || prev.department,
-          points: prev.points + Math.trunc(params.delta),
-        },
-      };
-      break;
-    }
+  } else {
+    const partition = getMemPartition(pk);
+    shuffled.forEach((player, idx) => {
+      const teamNumber = ((idx % 5) + 1) as TeamNumber;
+      partition.set(player.SK, {
+        ...player,
+        teamNumber,
+        updatedAt: now,
+      });
+    });
   }
 
-  modules.buzzer = buzzer;
+  const modules = normalizePartyModules(meta.modules);
+  modules.guessSong = {
+    ...modules.guessSong,
+    teamsAssigned: true,
+    buzzQueue: [],
+    dismissedTeams: [],
+    winnerTeam: null,
+  };
+
   await persistMetadataModules({ pk, meta, modules });
   return getGameState(cleanId);
 }
 
-export async function submitBuzzerPress(params: {
+export async function runGuessSongAdminAction(params: {
+  gameId: string;
+  subAction:
+    | "SELECT_SONG"
+    | "OPEN_BUZZ"
+    | "REVEAL_SONG"
+    | "MARK_CORRECT"
+    | "PASS_TURN"
+    | "ADJUST_TEAM_SCORE"
+    | "RESET_SCORES";
+  songIndex?: number;
+  teamNumber?: TeamNumber;
+  delta?: number;
+}): Promise<GameStateResponse> {
+  const { cleanId, pk, meta } = await loadMetadataAndPlayers(params.gameId);
+  const modules = normalizePartyModules(meta.modules);
+  const guessSong = {
+    ...modules.guessSong,
+    teamScores: { ...modules.guessSong.teamScores },
+  };
+  const now = Date.now();
+
+  switch (params.subAction) {
+    case "SELECT_SONG": {
+      const totalSongs = guessSong.songs.length;
+      const idx =
+        typeof params.songIndex === "number"
+          ? Math.max(0, Math.min(totalSongs - 1, Math.floor(params.songIndex)))
+          : guessSong.currentSongIndex;
+      guessSong.currentSongIndex = idx;
+      guessSong.status = "WAITING";
+      guessSong.openedAt = null;
+      guessSong.buzzQueue = [];
+      guessSong.dismissedTeams = [];
+      guessSong.winnerTeam = null;
+      break;
+    }
+
+    case "OPEN_BUZZ": {
+      const totalSongs = guessSong.songs.length;
+      if (typeof params.songIndex === "number") {
+        guessSong.currentSongIndex = Math.max(
+          0,
+          Math.min(totalSongs - 1, Math.floor(params.songIndex))
+        );
+      }
+      guessSong.status = "OPEN";
+      guessSong.openedAt = now;
+      guessSong.buzzQueue = [];
+      guessSong.dismissedTeams = [];
+      guessSong.winnerTeam = null;
+      break;
+    }
+
+    case "REVEAL_SONG": {
+      guessSong.status = "REVEALED";
+      break;
+    }
+
+    case "MARK_CORRECT": {
+      const head = guessSong.buzzQueue[0];
+      const winningTeam = params.teamNumber ?? head?.teamNumber;
+      if (!winningTeam || winningTeam < 1 || winningTeam > 5) {
+        throw new Error(
+          "No hay un equipo en turno para asignar los puntos."
+        );
+      }
+      const key = String(winningTeam) as "1" | "2" | "3" | "4" | "5";
+      const bonus = typeof params.delta === "number" ? Math.trunc(params.delta) : 100;
+      guessSong.teamScores[key] = (guessSong.teamScores[key] ?? 0) + bonus;
+      guessSong.winnerTeam = winningTeam;
+      guessSong.status = "REVEALED";
+      break;
+    }
+
+    case "PASS_TURN": {
+      if (guessSong.buzzQueue.length === 0) break;
+      const [removed, ...rest] = guessSong.buzzQueue;
+      const dismissedSet = new Set<TeamNumber>(guessSong.dismissedTeams);
+      if (removed?.teamNumber) {
+        dismissedSet.add(removed.teamNumber);
+      }
+      guessSong.dismissedTeams = Array.from(dismissedSet);
+
+      if (rest.length > 0) {
+        const baseTs = rest[0].timestampMs;
+        guessSong.buzzQueue = rest.map((entry) => ({
+          ...entry,
+          deltaMs: Math.max(0, entry.timestampMs - baseTs),
+        }));
+      } else {
+        guessSong.buzzQueue = [];
+      }
+      break;
+    }
+
+    case "ADJUST_TEAM_SCORE": {
+      const tn = params.teamNumber;
+      if (!tn || tn < 1 || tn > 5 || typeof params.delta !== "number") {
+        throw new Error("teamNumber (1-5) y delta son obligatorios.");
+      }
+      const key = String(tn) as "1" | "2" | "3" | "4" | "5";
+      guessSong.teamScores[key] = Math.max(
+        0,
+        (guessSong.teamScores[key] ?? 0) + Math.trunc(params.delta)
+      );
+      break;
+    }
+
+    case "RESET_SCORES": {
+      guessSong.status = "WAITING";
+      guessSong.currentSongIndex = 0;
+      guessSong.openedAt = null;
+      guessSong.buzzQueue = [];
+      guessSong.dismissedTeams = [];
+      guessSong.winnerTeam = null;
+      guessSong.teamScores = createEmptyTeamScores();
+      break;
+    }
+  }
+
+  modules.guessSong = guessSong;
+  await persistMetadataModules({ pk, meta, modules });
+  return getGameState(cleanId);
+}
+
+/**
+ * POST /api/game/buzz-song:
+ * Adds the player's team to `guessSong.buzzQueue` if the round is OPEN,
+ * preventing duplicate entries from the same `playerId` OR the same `teamNumber`
+ * on the current song so distinct teams compete fairly.
+ */
+export async function submitSongBuzz(params: {
   gameId: string;
   playerId: string;
-}): Promise<{ entry: BuzzerEntry; isWinner: boolean; state: GameStateResponse }> {
-  const { cleanId, pk, meta, player } = await loadMetadataAndPlayer(
-    params.gameId,
-    params.playerId
+}): Promise<{
+  entry: GuessSongBuzzEntry;
+  position: number;
+  state: GameStateResponse;
+}> {
+  const { cleanId, pk, meta, players } = await loadMetadataAndPlayers(
+    params.gameId
   );
+  const cleanPlayerId = params.playerId.trim();
+  const player = players.find((p) => p.playerId === cleanPlayerId);
+  if (!player) {
+    throw new Error("Jugador no encontrado en la partida.");
+  }
+
   const modules = normalizePartyModules(meta.modules);
-  const buzzer = { ...modules.buzzer };
+  const guessSong = {
+    ...modules.guessSong,
+    buzzQueue: [...modules.guessSong.buzzQueue],
+    dismissedTeams: [...modules.guessSong.dismissedTeams],
+  };
 
-  if ((meta.activeModule ?? "LOTERIA") !== "BUZZER") {
-    throw new Error("El Timbre no está activo en este momento.");
+  if (normalizeActiveModule(meta.activeModule) !== "GUESS_SONG") {
+    throw new Error("El juego Adivina la Canción no está activo.");
   }
-  if (buzzer.status === "LOCKED") {
-    throw new Error("El timbre está bloqueado. Espera la señal del anfitrión.");
+  if (guessSong.status !== "OPEN") {
+    throw new Error(
+      "El micrófono aún está cerrado. Espera la señal del organizador."
+    );
   }
 
-  const existing = buzzer.buzzes.find((b) => b.playerId === player.playerId);
-  if (existing) {
+  let teamNumber = player.teamNumber;
+
+  // If teams were already assigned and this player somehow lacks a team, auto-assign to smallest team
+  if (!teamNumber) {
+    const anyTeamExists =
+      guessSong.teamsAssigned || players.some((p) => Boolean(p.teamNumber));
+    if (!anyTeamExists) {
+      throw new Error(
+        "Aún no se han asignado equipos. Espera a que el organizador reparta los equipos del 1 al 5."
+      );
+    }
+
+    const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const p of players) {
+      if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
+        counts[p.teamNumber] += 1;
+      }
+    }
+    let bestTeam: TeamNumber = 1;
+    let minCount = counts[1];
+    for (const t of TEAM_NUMBERS) {
+      if (counts[t] < minCount) {
+        minCount = counts[t];
+        bestTeam = t;
+      }
+    }
+    teamNumber = bestTeam;
+
+    const doc = getDynamoDocClient();
+    const nowAssign = Date.now();
+    if (doc) {
+      await doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: player.SK },
+          UpdateExpression: "SET teamNumber = :tn, updatedAt = :now",
+          ExpressionAttributeValues: {
+            ":tn": teamNumber,
+            ":now": nowAssign,
+          },
+        })
+      );
+    } else {
+      getMemPartition(pk).set(player.SK, {
+        ...player,
+        teamNumber,
+        updatedAt: nowAssign,
+      });
+    }
+  }
+
+  // Prevent teams whose turn was already discarded on this song from jumping back in
+  if (guessSong.dismissedTeams.includes(teamNumber)) {
+    throw new Error(
+      `El Equipo #${teamNumber} ya participó en esta canción. ¡Prepárense para la siguiente!`
+    );
+  }
+
+  // Deduplicate by playerId OR teamNumber so only one slot per team enters the queue
+  const existingIdx = guessSong.buzzQueue.findIndex(
+    (entry) =>
+      entry.playerId === player.playerId || entry.teamNumber === teamNumber
+  );
+  if (existingIdx >= 0) {
     return {
-      entry: existing,
-      isWinner: buzzer.buzzes[0]?.playerId === player.playerId,
+      entry: guessSong.buzzQueue[existingIdx],
+      position: existingIdx + 1,
       state: await getGameState(cleanId),
     };
   }
 
   const now = Date.now();
-  const firstBuzz = buzzer.buzzes[0];
+  const firstEntry = guessSong.buzzQueue[0];
+  const deltaMs = firstEntry ? Math.max(1, now - firstEntry.timestampMs) : 0;
 
-  // Allow secondary reaction times within 3s of the first buzz so players see their +0.142s delta
-  if (firstBuzz && now - firstBuzz.timestampMs > 3000) {
-    throw new Error("Ya hay un ganador en este turno del timbre.");
-  }
-
-  const deltaMs = firstBuzz ? Math.max(1, now - firstBuzz.timestampMs) : 0;
-  const entry: BuzzerEntry = {
+  const newEntry: GuessSongBuzzEntry = {
     playerId: player.playerId,
     playerName: player.playerName,
     department: player.department,
+    teamNumber,
     timestampMs: now,
     deltaMs,
   };
 
-  const nextBuzzes = [...buzzer.buzzes, entry]
-    .sort((a, b) => a.timestampMs - b.timestampMs)
-    .slice(0, 12);
-
-  // Recalculate deltas relative to absolute earliest timestamp
-  const baseTs = nextBuzzes[0].timestampMs;
-  buzzer.buzzes = nextBuzzes.map((b) => ({
-    ...b,
-    deltaMs: Math.max(0, b.timestampMs - baseTs),
+  const sortedQueue = [...guessSong.buzzQueue, newEntry].sort(
+    (a, b) => a.timestampMs - b.timestampMs
+  );
+  const baseTs = sortedQueue[0].timestampMs;
+  guessSong.buzzQueue = sortedQueue.map((entry) => ({
+    ...entry,
+    deltaMs: Math.max(0, entry.timestampMs - baseTs),
   }));
-  buzzer.status = "WINNER";
 
-  modules.buzzer = buzzer;
+  modules.guessSong = guessSong;
   await persistMetadataModules({ pk, meta, modules });
-  const finalEntry =
-    buzzer.buzzes.find((b) => b.playerId === player.playerId) ?? entry;
+
+  const finalIdx = guessSong.buzzQueue.findIndex(
+    (e) => e.teamNumber === teamNumber
+  );
+  const finalEntry = guessSong.buzzQueue[finalIdx] ?? newEntry;
 
   return {
     entry: finalEntry,
-    isWinner: buzzer.buzzes[0]?.playerId === player.playerId,
+    position: finalIdx >= 0 ? finalIdx + 1 : 1,
     state: await getGameState(cleanId),
   };
-}
-
-// ============================================================================
-// POLL — Admin & Player
-// ============================================================================
-
-export async function runPollAdminAction(params: {
-  gameId: string;
-  subAction: "START_POLL" | "CLOSE_POLL" | "REOPEN_POLL";
-  question?: string;
-  options?: string[];
-  allowConnectedPlayersAsOptions?: boolean;
-}): Promise<GameStateResponse> {
-  const { cleanId, pk, meta, players } = await loadMetadataAndPlayers(
-    params.gameId
-  );
-  const modules = normalizePartyModules(meta.modules);
-  const poll = { ...modules.poll };
-
-  switch (params.subAction) {
-    case "START_POLL": {
-      const cleanQuestion = (params.question ?? "").trim().slice(0, 180);
-      if (!cleanQuestion) {
-        throw new Error("Ingresa la pregunta de la votación.");
-      }
-
-      const usePlayers = Boolean(params.allowConnectedPlayersAsOptions);
-      let finalOptions: string[];
-
-      if (usePlayers) {
-        finalOptions = players
-          .slice()
-          .sort((a, b) => a.playerName.localeCompare(b.playerName, "es"))
-          .map((p) =>
-            p.department && p.department !== "General"
-              ? `${p.playerName} (${p.department})`
-              : p.playerName
-          );
-        if (finalOptions.length < 2) {
-          throw new Error(
-            "Se necesitan al menos 2 jugadores conectados para votar entre el equipo."
-          );
-        }
-      } else {
-        finalOptions = (params.options ?? [])
-          .map((o) => String(o).trim().slice(0, 80))
-          .filter(Boolean);
-        if (finalOptions.length < 2) {
-          throw new Error("Agrega al menos 2 opciones para abrir la votación.");
-        }
-      }
-
-      poll.pollId = generateId("poll");
-      poll.status = "OPEN";
-      poll.question = cleanQuestion;
-      poll.options = finalOptions;
-      poll.allowConnectedPlayersAsOptions = usePlayers;
-      poll.votes = {};
-      poll.playerVotes = {};
-      break;
-    }
-
-    case "CLOSE_POLL": {
-      poll.status = "CLOSED";
-      break;
-    }
-
-    case "REOPEN_POLL": {
-      poll.status = "OPEN";
-      break;
-    }
-  }
-
-  modules.poll = poll;
-  await persistMetadataModules({ pk, meta, modules });
-  return getGameState(cleanId);
-}
-
-export async function submitPollVote(params: {
-  gameId: string;
-  playerId: string;
-  optionKey: string;
-}): Promise<{ state: GameStateResponse }> {
-  const { cleanId, pk, meta, player } = await loadMetadataAndPlayer(
-    params.gameId,
-    params.playerId
-  );
-  const modules = normalizePartyModules(meta.modules);
-  const poll = { ...modules.poll };
-
-  if ((meta.activeModule ?? "LOTERIA") !== "POLL") {
-    throw new Error("La encuesta no está activa.");
-  }
-  if (poll.status !== "OPEN") {
-    throw new Error("Esta votación ya se encuentra cerrada.");
-  }
-
-  const key = params.optionKey.trim();
-  const idx = Number(key);
-  if (!Number.isInteger(idx) || idx < 0 || idx >= poll.options.length) {
-    throw new Error("Opción de voto inválida.");
-  }
-
-  if (poll.playerVotes[player.playerId] !== undefined) {
-    return { state: await getGameState(cleanId) };
-  }
-
-  poll.votes = {
-    ...poll.votes,
-    [key]: (poll.votes[key] ?? 0) + 1,
-  };
-  poll.playerVotes = {
-    ...poll.playerVotes,
-    [player.playerId]: key,
-  };
-
-  modules.poll = poll;
-  await persistMetadataModules({ pk, meta, modules });
-  return { state: await getGameState(cleanId) };
 }
 
 // ============================================================================
@@ -813,5 +901,3 @@ export async function runRaffleAdminAction(params: {
   await persistMetadataModules({ pk, meta, modules });
   return getGameState(cleanId);
 }
-
-export { createDefaultPartyModules };

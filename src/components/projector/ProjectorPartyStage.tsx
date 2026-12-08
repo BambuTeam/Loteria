@@ -4,17 +4,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BarChart3,
-  Bell,
   Check,
   Clock,
   Gift,
+  Hand,
   HelpCircle,
+  Music,
   Sparkles,
   Trophy,
   Users,
 } from "lucide-react";
 import { fireWinnerConfetti } from "@/lib/confetti";
+import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
 import { playRouletteTick, playWinnerFanfare } from "@/lib/sound";
 import { cn } from "@/lib/utils";
 import type {
@@ -22,6 +23,7 @@ import type {
   BrandAssets,
   PartyModulesState,
   PlayerItem,
+  TeamNumber,
 } from "@/types/game";
 
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
@@ -55,11 +57,14 @@ export function ProjectorPartyStage({
       />
     );
   }
-  if (activeModule === "BUZZER") {
-    return <BuzzerProjectorView modules={modules} />;
-  }
-  if (activeModule === "POLL") {
-    return <PollProjectorView modules={modules} />;
+  if (activeModule === "GUESS_SONG") {
+    return (
+      <GuessSongProjectorView
+        modules={modules}
+        players={players}
+        soundEnabled={soundEnabled}
+      />
+    );
   }
   return (
     <RaffleProjectorView
@@ -348,206 +353,245 @@ function TriviaProjectorView({
 }
 
 // ============================================================================
-// 2. BUZZER PROJECTOR
+// 2. ADIVINA LA CANCIÓN PROJECTOR (Emojis Gigantes + Marcador 5 Equipos + Turno)
 // ============================================================================
 
-function BuzzerProjectorView({ modules }: { modules: PartyModulesState }) {
-  const { buzzer } = modules;
-  const winner = buzzer.buzzes[0] ?? null;
+function GuessSongProjectorView({
+  modules,
+  players,
+  soundEnabled,
+}: {
+  modules: PartyModulesState;
+  players: PlayerItem[];
+  soundEnabled: boolean;
+}) {
+  const { guessSong } = modules;
+  const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
+  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
+  const nextInQueue = guessSong.buzzQueue.slice(1, 4);
+  const celebratedSongRef = useRef<string | null>(null);
 
-  return (
-    <div className="relative z-10 flex w-full max-w-3xl flex-col items-center text-center">
-      <AnimatePresence mode="wait">
-        {buzzer.status === "WINNER" && winner ? (
-          <motion.div
-            key={`buzzer-win-${winner.playerId}-${winner.timestampMs}`}
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ type: "spring", stiffness: 320, damping: 24 }}
-            className="flex w-full flex-col items-center"
-          >
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#C8102E] px-5 py-1.5 font-display text-xs font-bold uppercase tracking-[0.16em] text-white shadow-soft">
-              <Bell className="h-4 w-4" />
-              ¡Primero en responder!
-            </span>
-
-            <h1 className="mt-6 font-display text-5xl font-extrabold tracking-[-0.03em] leading-[1.04] text-slate-900 sm:text-6xl xl:text-7xl">
-              {winner.playerName}
-            </h1>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-              <span className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-1.5 text-lg font-semibold text-slate-700">
-                {winner.department}
-              </span>
-              <span className="rounded-xl bg-[#022C70] px-4 py-1.5 font-mono text-lg font-bold tabular-nums text-white">
-                +0.000s
-              </span>
-            </div>
-
-            {buzzer.buzzes.length > 1 && (
-              <div className="mt-8 w-full max-w-xl rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-left">
-                <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                  Tiempos de reacción
-                </p>
-                <div className="space-y-1.5">
-                  {buzzer.buzzes.slice(0, 5).map((entry, idx) => (
-                    <div
-                      key={entry.playerId}
-                      className="flex items-center justify-between rounded-xl bg-white px-3.5 py-2 text-sm shadow-sm"
-                    >
-                      <span className="font-semibold text-slate-800">
-                        <span className="mr-2 font-mono text-xs text-slate-400">
-                          #{idx + 1}
-                        </span>
-                        {entry.playerName}{" "}
-                        <span className="text-xs font-normal text-slate-500">
-                          · {entry.department}
-                        </span>
-                      </span>
-                      <span className="font-mono font-bold tabular-nums text-[#1D4ED8]">
-                        +{(entry.deltaMs / 1000).toFixed(3)}s
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </motion.div>
-        ) : buzzer.status === "OPEN" ? (
-          <motion.div
-            key="buzzer-open"
-            initial={{ opacity: 0, scale: 0.94 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            className="flex flex-col items-center"
-          >
-            <motion.div
-              animate={{ scale: [1, 1.07, 1] }}
-              transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }}
-              className="flex h-28 w-28 items-center justify-center rounded-full bg-emerald-600 text-white shadow-[0_0_40px_rgba(16,185,129,0.4)]"
-            >
-              <Bell className="h-14 w-14" />
-            </motion.div>
-
-            <h1 className="mt-7 font-display text-5xl font-extrabold tracking-[-0.03em] text-emerald-700 xl:text-6xl">
-              ¡TIMBRE ABIERTO!
-            </h1>
-
-            {buzzer.promptText && (
-              <p className="mt-4 max-w-2xl font-display text-2xl font-bold tracking-[-0.02em] text-slate-800">
-                {buzzer.promptText}
-              </p>
-            )}
-          </motion.div>
-        ) : (
-          <motion.div
-            key="buzzer-locked"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="flex flex-col items-center"
-          >
-            <div className="flex h-24 w-24 items-center justify-center rounded-3xl border border-slate-200 bg-[#F8FAFC] text-[#022C70]">
-              <Bell className="h-11 w-11" />
-            </div>
-            <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-              Timbre Rápido
-            </p>
-            <h1 className="mt-2 font-display text-4xl font-extrabold tracking-[-0.03em] text-slate-900 xl:text-5xl">
-              ¡Listos! Esperando señal...
-            </h1>
-            {buzzer.promptText && (
-              <p className="mt-4 max-w-2xl text-xl text-slate-500">
-                {buzzer.promptText}
-              </p>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-// ============================================================================
-// 3. POLL PROJECTOR
-// ============================================================================
-
-function PollProjectorView({ modules }: { modules: PartyModulesState }) {
-  const { poll } = modules;
-  const totalVotes = useMemo(
-    () => Object.values(poll.votes).reduce((acc, v) => acc + v, 0),
-    [poll.votes]
-  );
-
-  const rankedOptions = useMemo(() => {
-    const items = poll.options.map((label, idx) => {
-      const count = poll.votes[String(idx)] ?? 0;
-      const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-      return { idx, label, count, pct };
-    });
-    if (poll.allowConnectedPlayersAsOptions) {
-      return items.sort((a, b) => b.count - a.count).slice(0, 8);
+  const memberCounts = useMemo(() => {
+    const map: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const p of players) {
+      if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
+        map[p.teamNumber] += 1;
+      }
     }
-    return items;
-  }, [poll.options, poll.votes, totalVotes, poll.allowConnectedPlayersAsOptions]);
+    return map;
+  }, [players]);
+
+  // Trigger subtle celebration when a team wins +100 pts and song is revealed
+  useEffect(() => {
+    const key = `${currentSong?.id ?? ""}-${guessSong.winnerTeam ?? ""}`;
+    if (
+      guessSong.status === "REVEALED" &&
+      guessSong.winnerTeam &&
+      celebratedSongRef.current !== key
+    ) {
+      celebratedSongRef.current = key;
+      fireWinnerConfetti("projector");
+      if (soundEnabled) playWinnerFanfare(true);
+    }
+  }, [guessSong.status, guessSong.winnerTeam, currentSong?.id, soundEnabled]);
 
   return (
-    <div className="relative z-10 flex w-full max-w-3xl flex-col">
-      <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1D4ED8]">
-          <BarChart3 className="h-3.5 w-3.5" />
-          {poll.status === "OPEN" ? "Votación abierta" : "Resultados finales"}
-        </span>
-        <span className="font-display text-sm font-bold tabular-nums text-slate-600">
-          {totalVotes} {totalVotes === 1 ? "voto" : "votos"}
-        </span>
-      </div>
+    <div className="relative z-10 flex w-full max-w-5xl flex-col items-center justify-between gap-5">
+      {/* Live 5-Team Scoreboard */}
+      <div className="grid w-full grid-cols-5 gap-2.5 sm:gap-3">
+        {TEAM_NUMBERS.map((num) => {
+          const theme = TEAM_THEMES[num];
+          const score =
+            guessSong.teamScores[
+              String(num) as "1" | "2" | "3" | "4" | "5"
+            ] ?? 0;
+          const isSpeaking =
+            guessSong.status === "OPEN" && activeSpeaker?.teamNumber === num;
+          const isWinner =
+            guessSong.status === "REVEALED" && guessSong.winnerTeam === num;
 
-      <h1 className="mt-5 font-display text-3xl font-extrabold tracking-[-0.03em] leading-[1.08] text-slate-900 sm:text-4xl xl:text-5xl">
-        {poll.question}
-      </h1>
-
-      <div className="mt-7 space-y-3.5">
-        {rankedOptions.map((item, rankIdx) => {
-          const isLeader = totalVotes > 0 && rankIdx === 0 && item.count > 0;
           return (
-            <div
-              key={item.idx}
+            <motion.div
+              key={num}
+              animate={
+                isSpeaking || isWinner
+                  ? { scale: 1.04, y: -2 }
+                  : { scale: 1, y: 0 }
+              }
+              transition={{ type: "spring", stiffness: 320, damping: 24 }}
               className={cn(
-                "rounded-2xl border p-4",
-                isLeader
-                  ? "border-[#1D4ED8]/50 bg-blue-50/35"
-                  : "border-slate-200 bg-[#F8FAFC]"
+                "relative overflow-hidden rounded-2xl border-2 px-3 py-2.5 text-center shadow-soft transition-colors",
+                isSpeaking || isWinner
+                  ? `${theme.border} ${theme.softBg} ring-4 ${theme.ring}`
+                  : "border-slate-200/90 bg-[#F8FAFC]"
               )}
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="truncate font-display text-lg font-bold tracking-[-0.01em] text-slate-900 xl:text-xl">
-                  {item.label}
+              <div
+                className={cn(
+                  "mx-auto inline-flex items-center justify-center rounded-lg px-2.5 py-0.5 font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-white sm:text-xs",
+                  theme.solidBg
+                )}
+              >
+                Equipo #{num}
+              </div>
+              <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900 xl:text-3xl">
+                {score}
+                <span className="ml-1 text-xs font-semibold text-slate-400">
+                  pts
                 </span>
-                <div className="shrink-0 text-right">
-                  <span className="font-display text-xl font-extrabold tabular-nums text-[#022C70] xl:text-2xl">
-                    {item.pct}%
-                  </span>
-                  <span className="ml-2 font-mono text-xs font-semibold tabular-nums text-slate-500">
-                    ({item.count})
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2.5 h-3 w-full overflow-hidden rounded-full bg-slate-200/80">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${item.pct}%` }}
-                  transition={{ duration: 0.45, ease: "easeOut" }}
-                  className={cn(
-                    "h-full rounded-full",
-                    isLeader ? "bg-[#022C70]" : "bg-[#1D4ED8]"
-                  )}
-                />
-              </div>
-            </div>
+              </p>
+              <p className="text-[10px] font-medium tabular-nums text-slate-500">
+                {memberCounts[num]}{" "}
+                {memberCounts[num] === 1 ? "integrante" : "integrantes"}
+              </p>
+            </motion.div>
           );
         })}
+      </div>
+
+      {/* Main Giant Emoji Clue Card */}
+      <div className="w-full rounded-3xl border border-slate-200/90 bg-[#F8FAFC] px-6 py-7 text-center shadow-soft sm:px-10 sm:py-9">
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#022C70]">
+            <Music className="h-3.5 w-3.5 text-[#1D4ED8]" />
+            Canción #{guessSong.currentSongIndex + 1} de{" "}
+            {guessSong.songs.length}
+          </span>
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em]",
+              guessSong.status === "OPEN"
+                ? "bg-emerald-100 text-emerald-800"
+                : guessSong.status === "REVEALED"
+                  ? "bg-blue-100 text-[#022C70]"
+                  : "bg-slate-200/80 text-slate-600"
+            )}
+          >
+            {guessSong.status === "OPEN"
+              ? "✋ ¡Pidan la palabra!"
+              : guessSong.status === "REVEALED"
+                ? "Respuesta revelada"
+                : "Atentos a los emojis"}
+          </span>
+        </div>
+
+        {/* Giant Emojis */}
+        <motion.div
+          key={`song-emojis-${currentSong?.id ?? "none"}`}
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="mt-6 select-none text-6xl leading-tight tracking-wider sm:text-8xl"
+        >
+          {currentSong?.emojis ?? "🎵🎄✨"}
+        </motion.div>
+
+        {/* Animated Reveal of Song Title + Artist */}
+        <AnimatePresence mode="wait">
+          {guessSong.status === "REVEALED" && currentSong ? (
+            <motion.div
+              key={`reveal-${currentSong.id}`}
+              initial={{ opacity: 0, y: 18, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ type: "spring", stiffness: 280, damping: 24 }}
+              className="mt-7 rounded-2xl border-2 border-[#D4AF37]/70 bg-white px-6 py-5 shadow-card"
+            >
+              {guessSong.winnerTeam && (
+                <span
+                  className={cn(
+                    "mb-2 inline-flex items-center gap-1.5 rounded-full px-4 py-1 font-display text-xs font-extrabold uppercase tracking-[0.12em] text-white",
+                    TEAM_THEMES[guessSong.winnerTeam].solidBg
+                  )}
+                >
+                  <Trophy className="h-3.5 w-3.5" />
+                  ¡+100 pts · Equipo #{guessSong.winnerTeam}!
+                </span>
+              )}
+              <h2 className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+                {currentSong.title}
+              </h2>
+              <p className="mt-1.5 text-lg font-semibold text-slate-500 xl:text-xl">
+                {currentSong.artist}
+              </p>
+            </motion.div>
+          ) : (
+            <motion.p
+              key="waiting-hint"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="mt-5 text-base font-medium text-slate-500 xl:text-lg"
+            >
+              {guessSong.status === "OPEN"
+                ? "¿La sabes? Presiona «¡Pedir la Palabra!» en tu celular y cántala o dila en voz alta."
+                : "Obsérvala con tu equipo y prepárate para pedir la palabra."}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Real-time Highlight Banner: Who Has the Floor */}
+      <div className="min-h-[82px] w-full">
+        <AnimatePresence mode="wait">
+          {guessSong.status === "OPEN" && activeSpeaker ? (
+            <motion.div
+              key={`speaker-${activeSpeaker.teamNumber}-${activeSpeaker.playerId}`}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ type: "spring", stiffness: 320, damping: 24 }}
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-4 rounded-2xl px-6 py-4 text-white shadow-card",
+                TEAM_THEMES[activeSpeaker.teamNumber].solidBg
+              )}
+            >
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/20">
+                  <Hand className="h-6 w-6" />
+                </span>
+                <div className="text-left">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/85">
+                    Tiene la palabra
+                  </p>
+                  <p className="font-display text-2xl font-extrabold tracking-[-0.02em] xl:text-3xl">
+                    EQUIPO #{activeSpeaker.teamNumber} ·{" "}
+                    {activeSpeaker.playerName}
+                  </p>
+                </div>
+              </div>
+
+              {nextInQueue.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">
+                    En fila:
+                  </span>
+                  {nextInQueue.map((item, idx) => (
+                    <span
+                      key={item.playerId}
+                      className="rounded-lg bg-white/20 px-2.5 py-1 font-display text-xs font-bold tabular-nums"
+                    >
+                      {idx + 2}.º Eq. #{item.teamNumber}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          ) : guessSong.status === "OPEN" ? (
+            <motion.div
+              key="mic-open-waiting"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex items-center justify-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-4 text-emerald-900"
+            >
+              <span className="h-2.5 w-2.5 animate-ping rounded-full bg-emerald-600" />
+              <span className="font-display text-base font-bold">
+                Micrófono abierto — ¡Primer equipo en pedir la palabra responde!
+              </span>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     </div>
   );

@@ -43,7 +43,11 @@ export interface AssetsCatalogPayload {
 
 export type WinMode = "FULL_CARD" | "THREE_IN_A_ROW";
 
-export type ActiveModule = "LOTERIA" | "TRIVIA" | "BUZZER" | "POLL" | "RAFFLE";
+export type ActiveModule = "LOTERIA" | "TRIVIA" | "GUESS_SONG" | "RAFFLE";
+
+export type TeamNumber = 1 | 2 | 3 | 4 | 5;
+
+export type TeamScoresMap = Record<"1" | "2" | "3" | "4" | "5", number>;
 
 export type GameStatus = "WAITING" | "PLAYING" | "FINISHED";
 
@@ -85,37 +89,32 @@ export interface TriviaModuleState {
   scores: Record<string, TriviaScoreEntry>;
 }
 
-export interface BuzzerEntry {
+export interface GuessSongItem {
+  id: string;
+  emojis: string;
+  title: string;
+  artist: string;
+}
+
+export interface GuessSongBuzzEntry {
   playerId: string;
   playerName: string;
   department: string;
+  teamNumber: TeamNumber;
   timestampMs: number;
   deltaMs: number;
 }
 
-export interface BuzzerScoreEntry {
-  playerId: string;
-  playerName: string;
-  department: string;
-  points: number;
-}
-
-export interface BuzzerModuleState {
-  status: "LOCKED" | "OPEN" | "WINNER";
-  promptText: string;
+export interface GuessSongModuleState {
+  status: "WAITING" | "OPEN" | "REVEALED";
+  currentSongIndex: number;
   openedAt: number | null;
-  buzzes: BuzzerEntry[];
-  scores: Record<string, BuzzerScoreEntry>;
-}
-
-export interface PollModuleState {
-  pollId: string;
-  status: "OPEN" | "CLOSED";
-  question: string;
-  options: string[];
-  allowConnectedPlayersAsOptions: boolean;
-  votes: Record<string, number>;
-  playerVotes: Record<string, string>;
+  songs: GuessSongItem[];
+  buzzQueue: GuessSongBuzzEntry[];
+  dismissedTeams: TeamNumber[];
+  winnerTeam: TeamNumber | null;
+  teamsAssigned: boolean;
+  teamScores: TeamScoresMap;
 }
 
 export interface RaffleParticipant {
@@ -138,8 +137,7 @@ export interface RaffleModuleState {
 
 export interface PartyModulesState {
   trivia: TriviaModuleState;
-  buzzer: BuzzerModuleState;
-  poll: PollModuleState;
+  guessSong: GuessSongModuleState;
   raffle: RaffleModuleState;
 }
 
@@ -148,6 +146,7 @@ export interface WinnerEntry {
   playerId: string;
   playerName: string;
   department: string;
+  teamNumber?: TeamNumber;
   cartonNumber: number;
   winMode: WinMode;
   roundNumber: number;
@@ -191,6 +190,7 @@ export interface PlayerItem {
   playerId: string;
   playerName: string;
   department: string;
+  teamNumber?: TeamNumber;
   cartonNumber: number;
   /** 9 full card objects (3x3 row-major) with imageUrl from /elementos/... */
   grid: LoteriaCard[];
@@ -386,6 +386,7 @@ export interface StoredPlayerSession {
   playerId: string;
   playerName: string;
   department: string;
+  teamNumber?: TeamNumber;
   cartonNumber: number;
   grid: LoteriaCard[];
   board: string[];

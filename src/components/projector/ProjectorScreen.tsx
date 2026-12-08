@@ -5,8 +5,6 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BarChart3,
-  Bell,
   Eye,
   EyeOff,
   Gift,
@@ -16,6 +14,7 @@ import {
   Maximize,
   Minimize,
   Minus,
+  Music,
   Shuffle,
   Trophy,
   Users,
@@ -28,6 +27,7 @@ import { ProjectorPartyStage } from "@/components/projector/ProjectorPartyStage"
 import { useGamePolling } from "@/hooks/useRoomState";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { buildCardMap, formatWinModeLabel } from "@/lib/gameLogic";
+import { TEAM_THEMES } from "@/lib/partyDefaults";
 import {
   playCardReveal,
   playRouletteTick,
@@ -580,13 +580,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
   const headerModuleLabel =
     activeModule === "TRIVIA"
       ? "TRIVIA EN VIVO"
-      : activeModule === "BUZZER"
-        ? "TIMBRE RÁPIDO"
-        : activeModule === "POLL"
-          ? "VOTACIÓN EN VIVO"
-          : activeModule === "RAFFLE"
-            ? "RIFA EN VIVO"
-            : modeLabel;
+      : activeModule === "GUESS_SONG"
+        ? "ADIVINA LA CANCIÓN"
+        : activeModule === "RAFFLE"
+          ? "RIFA EN VIVO"
+          : modeLabel;
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-[#F8FAFC] lg:h-dvh lg:overflow-hidden select-none">
@@ -624,10 +622,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           >
             {activeModule === "TRIVIA" ? (
               <HelpCircle className="h-4 w-4" />
-            ) : activeModule === "BUZZER" ? (
-              <Bell className="h-4 w-4" />
-            ) : activeModule === "POLL" ? (
-              <BarChart3 className="h-4 w-4" />
+            ) : activeModule === "GUESS_SONG" ? (
+              <Music className="h-4 w-4" />
             ) : activeModule === "RAFFLE" ? (
               <Gift className="h-4 w-4" />
             ) : meta.winMode === "THREE_IN_A_ROW" ? (
@@ -652,7 +648,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   ? "Cartas"
                   : activeModule === "TRIVIA"
                     ? "Pregunta"
-                    : "Conectados"}
+                    : activeModule === "GUESS_SONG"
+                      ? "Canción"
+                      : "Conectados"}
               </p>
               <p className="font-display text-2xl font-bold tabular-nums tracking-[-0.02em] text-slate-900 xl:text-3xl">
                 {activeModule === "LOTERIA" ? (
@@ -667,6 +665,13 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     {meta.modules.trivia.currentQuestionIndex + 1}{" "}
                     <span className="font-semibold text-slate-400">
                       / {meta.modules.trivia.questions.length}
+                    </span>
+                  </>
+                ) : activeModule === "GUESS_SONG" ? (
+                  <>
+                    {meta.modules.guessSong.currentSongIndex + 1}{" "}
+                    <span className="font-semibold text-slate-400">
+                      / {meta.modules.guessSong.songs.length}
                     </span>
                   </>
                 ) : (
@@ -1073,6 +1078,16 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                         className="inline-flex max-w-full items-center gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs"
                       >
                         <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                        {p.teamNumber && (
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-md px-1.5 py-0.5 font-display text-[10px] font-bold text-white",
+                              TEAM_THEMES[p.teamNumber].solidBg
+                            )}
+                          >
+                            Eq. #{p.teamNumber}
+                          </span>
+                        )}
                         <span className="truncate font-semibold text-slate-900">
                           {p.playerName}
                         </span>

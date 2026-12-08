@@ -22,7 +22,9 @@ import {
 } from "@/lib/dynamodb";
 import { evaluatePlayerAudit } from "@/lib/gameLogic";
 import {
+  TEAM_NUMBERS,
   createDefaultPartyModules,
+  normalizeActiveModule,
   normalizePartyModules,
 } from "@/lib/partyDefaults";
 import { generateId, sanitizeName } from "@/lib/utils";
@@ -40,6 +42,7 @@ import {
   type ReactionItem,
   type SignatureItem,
   type StorageBackendMode,
+  type TeamNumber,
   type WinMode,
   type WinnerEntry,
   type WinnerPlace,
@@ -661,7 +664,7 @@ export async function getGameState(gameId: string): Promise<GameStateResponse> {
       currentCardId: resolvedMeta.currentCardId ?? null,
       winners: resolvedMeta.winners ?? {},
       qrVisible: resolvedMeta.qrVisible !== false,
-      activeModule: resolvedMeta.activeModule ?? "LOTERIA",
+      activeModule: normalizeActiveModule(resolvedMeta.activeModule),
       modules: normalizePartyModules(resolvedMeta.modules),
       createdAt: resolvedMeta.createdAt,
       updatedAt: resolvedMeta.updatedAt,
@@ -806,7 +809,7 @@ export async function createOrResetGame(params: {
       keepPlayers && existingMeta ? existingMeta.nextCartonNumber : 1,
     winners: {},
     qrVisible: existingMeta?.qrVisible !== false,
-    activeModule: existingMeta?.activeModule ?? "LOTERIA",
+    activeModule: normalizeActiveModule(existingMeta?.activeModule),
     modules: normalizePartyModules(existingMeta?.modules),
     createdAt: existingMeta?.createdAt ?? now,
     updatedAt: now,
@@ -1476,6 +1479,65 @@ async function loadUsedSignaturesAndLines(
   return { usedBoardSignatures, usedLineSignatures };
 }
 
+async function pickSmallestTeamForLatecomer(
+  doc: DynamoDBDocumentClient | null,
+  pk: string,
+  meta: GameMetadataItem
+): Promise<TeamNumber | undefined> {
+  const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let anyAssigned = Boolean(meta.modules?.guessSong?.teamsAssigned);
+
+  if (doc) {
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ProjectionExpression: "teamNumber",
+          ExpressionAttributeValues: {
+            ":pk": pk,
+            ":prefix": "PLAYER#",
+          },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const item of res.Items ?? []) {
+        const tn = Number(item.teamNumber) as TeamNumber;
+        if (tn >= 1 && tn <= 5) {
+          counts[tn] += 1;
+          anyAssigned = true;
+        }
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+  } else {
+    const partition = getMemTable().get(pk);
+    if (partition) {
+      for (const [sk, item] of partition.entries()) {
+        if (!sk.startsWith("PLAYER#")) continue;
+        const tn = Number((item as PlayerItem).teamNumber) as TeamNumber;
+        if (tn >= 1 && tn <= 5) {
+          counts[tn] += 1;
+          anyAssigned = true;
+        }
+      }
+    }
+  }
+
+  if (!anyAssigned) return undefined;
+
+  let bestTeam: TeamNumber = 1;
+  let minCount = counts[1];
+  for (const t of TEAM_NUMBERS) {
+    if (counts[t] < minCount) {
+      minCount = counts[t];
+      bestTeam = t;
+    }
+  }
+  return bestTeam;
+}
+
 export async function joinGameWithUniqueCarton(params: {
   gameId: string;
   playerName: string;
@@ -1760,6 +1822,8 @@ export async function joinGameWithUniqueCarton(params: {
     });
   }
 
+  const assignedTeamNumber = await pickSmallestTeamForLatecomer(doc, pk, meta);
+
   const playerItem: PlayerItem = {
     PK: pk,
     SK: `PLAYER#${playerId}`,
@@ -1780,6 +1844,7 @@ export async function joinGameWithUniqueCarton(params: {
     claimedAt: null,
     resolvedAt: null,
     winnerPlace: null,
+    ...(assignedTeamNumber ? { teamNumber: assignedTeamNumber } : {}),
     roundNumber: Number(meta.roundNumber ?? 1),
     joinedAt: now,
     updatedAt: now,

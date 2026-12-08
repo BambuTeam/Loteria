@@ -4,20 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import {
-  BarChart3,
-  Bell,
   Check,
   Gift,
+  Hand,
   HelpCircle,
   Loader2,
   Lock,
+  Music,
   Sparkles,
   Ticket,
   Trophy,
+  Users,
   X,
 } from "lucide-react";
 import { ConnectionBadge, type PollingStatus } from "@/components/ConnectionBadge";
 import { fireWinnerConfetti } from "@/lib/confetti";
+import { TEAM_THEMES } from "@/lib/partyDefaults";
 import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
 import { cn, formatCardNumber } from "@/lib/utils";
 import {
@@ -29,6 +31,7 @@ import {
   type ReactionEmoji,
   type StorageBackendMode,
   type StoredPlayerSession,
+  type TeamNumber,
 } from "@/types/game";
 
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
@@ -42,6 +45,7 @@ const OPTION_COLORS = [
 interface PartyModulePlayerViewProps {
   brand: BrandAssets;
   session: StoredPlayerSession;
+  teamNumber?: TeamNumber;
   activeModule: Exclude<ActiveModule, "LOTERIA">;
   modules: PartyModulesState;
   connectionStatus: PollingStatus;
@@ -53,6 +57,7 @@ interface PartyModulePlayerViewProps {
 export function PartyModulePlayerView({
   brand,
   session,
+  teamNumber,
   activeModule,
   modules,
   connectionStatus,
@@ -114,6 +119,38 @@ export function PartyModulePlayerView({
     }
   };
 
+  const callBuzzSongApi = async () => {
+    setLocalError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/game/buzz-song", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: session.gameId,
+          playerId: session.playerId,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: GameStateResponse;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || "No se pudo pedir la palabra.");
+      }
+      if (json.state) onSyncState(json.state);
+      return true;
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Error de conexión. Intenta de nuevo."
+      );
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleReactionTap = async (emoji: ReactionEmoji) => {
     const now = Date.now();
     if (now < reactionCooldownUntil) return;
@@ -132,26 +169,24 @@ export function PartyModulePlayerView({
   const moduleBadgeLabel =
     activeModule === "TRIVIA"
       ? "Trivia en Vivo"
-      : activeModule === "BUZZER"
-        ? "Timbre Rápido"
-        : activeModule === "POLL"
-          ? "Votación"
-          : "Rifa en Vivo";
+      : activeModule === "GUESS_SONG"
+        ? "Adivina la Canción"
+        : "Rifa en Vivo";
 
   const contextualGuide =
     activeModule === "TRIVIA"
       ? modules.trivia.status === "IDLE"
         ? "Mira la pantalla principal · El animador iniciará pronto"
         : "Responde rápido para ganar más puntos"
-      : activeModule === "BUZZER"
-        ? modules.buzzer.status === "LOCKED"
-          ? "Mira la pantalla principal · Espera la señal para tocar"
-          : "¡Toca el botón apenas sepas la respuesta!"
-        : activeModule === "POLL"
-          ? modules.poll.status === "OPEN"
-            ? "Elige tu opción en 1 toque"
-            : "Votación cerrada · Mira los resultados en pantalla"
-          : "Mira la pantalla principal · Tu boleto está participando";
+      : activeModule === "GUESS_SONG"
+        ? !teamNumber
+          ? "Mira la pantalla · Pronto te asignaremos tu equipo del 1 al 5"
+          : modules.guessSong.status === "OPEN"
+            ? "¡Si tu equipo sabe la canción, pide la palabra!"
+            : modules.guessSong.status === "REVEALED"
+              ? "Canción revelada · Prepárate para la siguiente"
+              : "Mira los emojis en pantalla con tu equipo"
+        : "Mira la pantalla principal · Tu boleto está participando";
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F8FAFC] select-none">
@@ -229,23 +264,12 @@ export function PartyModulePlayerView({
           />
         )}
 
-        {activeModule === "BUZZER" && (
-          <BuzzerPlayerControl
-            session={session}
+        {activeModule === "GUESS_SONG" && (
+          <GuessSongPlayerControl
+            teamNumber={teamNumber}
             modules={modules}
             submitting={submitting}
-            onPress={() => callModuleApi({ action: "BUZZER_PRESS" })}
-          />
-        )}
-
-        {activeModule === "POLL" && (
-          <PollPlayerControl
-            session={session}
-            modules={modules}
-            submitting={submitting}
-            onVote={(optionKey) =>
-              callModuleApi({ action: "POLL_VOTE", optionKey })
-            }
+            onBuzzSong={callBuzzSongApi}
           />
         )}
 
@@ -522,230 +546,266 @@ function TriviaPlayerControl({
 }
 
 // ============================================================================
-// 2. BUZZER PLAYER
+// 2. ADIVINA LA CANCIÓN PLAYER (Insignia Equipo #X + Botón Pedir la Palabra)
 // ============================================================================
 
-function BuzzerPlayerControl({
-  session,
+function GuessSongPlayerControl({
+  teamNumber,
   modules,
   submitting,
-  onPress,
+  onBuzzSong,
 }: {
-  session: StoredPlayerSession;
+  teamNumber?: TeamNumber;
   modules: PartyModulesState;
   submitting: boolean;
-  onPress: () => Promise<boolean>;
+  onBuzzSong: () => Promise<boolean>;
 }) {
-  const { buzzer } = modules;
-  const [pressedLocally, setPressedLocally] = useState(false);
+  const { guessSong } = modules;
+  const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
+  const [buzzedLocally, setBuzzedLocally] = useState(false);
+  const celebratedWinRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (buzzer.status === "OPEN" && buzzer.buzzes.length === 0) {
-      setPressedLocally(false);
-    }
-    if (buzzer.status === "LOCKED") {
-      setPressedLocally(false);
-    }
-  }, [buzzer.status, buzzer.openedAt, buzzer.buzzes.length]);
+    setBuzzedLocally(false);
+  }, [guessSong.currentSongIndex, guessSong.openedAt, guessSong.status]);
 
-  const myBuzz = buzzer.buzzes.find((b) => b.playerId === session.playerId);
-  const myIndex = buzzer.buzzes.findIndex((b) => b.playerId === session.playerId);
-  const firstWinner = buzzer.buzzes[0] ?? null;
+  const theme = teamNumber ? TEAM_THEMES[teamNumber] : null;
+  const myTeamScore = teamNumber
+    ? guessSong.teamScores[String(teamNumber) as "1" | "2" | "3" | "4" | "5"] ??
+      0
+    : 0;
 
-  const isLocked =
-    buzzer.status === "LOCKED" ||
-    Boolean(myBuzz) ||
-    pressedLocally ||
+  const myQueueIndex = teamNumber
+    ? guessSong.buzzQueue.findIndex((b) => b.teamNumber === teamNumber)
+    : -1;
+  const myPosition = myQueueIndex >= 0 ? myQueueIndex + 1 : null;
+  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
+  const isDismissed = Boolean(
+    teamNumber && guessSong.dismissedTeams.includes(teamNumber)
+  );
+  const isMyTeamFloor =
+    guessSong.status === "OPEN" && myPosition === 1;
+  const isMyTeamWinner =
+    guessSong.status === "REVEALED" &&
+    Boolean(teamNumber && guessSong.winnerTeam === teamNumber);
+
+  useEffect(() => {
+    const winKey = `${currentSong?.id ?? ""}-${teamNumber ?? ""}`;
+    if (isMyTeamWinner && celebratedWinRef.current !== winKey) {
+      celebratedWinRef.current = winKey;
+      fireWinnerConfetti("mobile");
+      playWinnerFanfare(true);
+      triggerHaptic([60, 40, 100]);
+    }
+  }, [isMyTeamWinner, currentSong?.id, teamNumber]);
+
+  const isButtonDisabled =
+    !teamNumber ||
+    guessSong.status !== "OPEN" ||
+    myPosition !== null ||
+    isDismissed ||
+    buzzedLocally ||
     submitting;
 
   return (
-    <div className="flex flex-col items-center rounded-3xl border border-slate-200 bg-white px-6 py-8 text-center shadow-card">
-      {buzzer.promptText && (
-        <p className="mb-6 text-sm font-medium text-slate-600">
-          {buzzer.promptText}
-        </p>
+    <div className="space-y-4">
+      {/* Large Color-Coded Team Identity Badge */}
+      {theme && teamNumber ? (
+        <div
+          className={cn(
+            "relative overflow-hidden rounded-3xl px-5 py-5 text-center text-white shadow-card",
+            theme.solidBg
+          )}
+        >
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/85">
+            Tu grupo en el salón
+          </p>
+          <h2 className="mt-1 font-display text-4xl font-extrabold tracking-[-0.03em]">
+            EQUIPO #{teamNumber}
+          </h2>
+          <div className="mt-2.5 inline-flex items-center gap-2 rounded-full bg-white/20 px-3.5 py-1 font-display text-xs font-bold tabular-nums">
+            <Trophy className="h-3.5 w-3.5" />
+            {myTeamScore} pts acumulados
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-3xl border border-slate-200 bg-white px-5 py-6 text-center shadow-soft">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-[#1D4ED8]">
+            <Users className="h-6 w-6" />
+          </div>
+          <h2 className="mt-3 font-display text-lg font-bold text-slate-900">
+            Esperando asignación de equipos
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            En unos segundos aparecerá aquí tu número de equipo (1 al 5) y su
+            color oficial.
+          </p>
+        </div>
       )}
 
-      {/* Giant Circular Contest Buzzer Button */}
-      <motion.button
-        type="button"
-        disabled={isLocked}
-        whileTap={isLocked ? undefined : { scale: 0.92 }}
-        onClick={async () => {
-          if (isLocked) return;
-          triggerHaptic([45, 30, 65]);
-          setPressedLocally(true);
-          const ok = await onPress();
-          if (!ok) setPressedLocally(false);
-        }}
-        className={cn(
-          "relative flex h-56 w-56 flex-col items-center justify-center rounded-full border-8 font-display text-2xl font-extrabold tracking-[-0.02em] shadow-2xl transition-all",
-          buzzer.status === "LOCKED"
-            ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
-            : myBuzz && myIndex === 0
-              ? "border-emerald-200 bg-emerald-600 text-white"
-              : myBuzz
-                ? "border-blue-200 bg-[#022C70] text-white"
-                : "border-red-200 bg-[#C8102E] text-white hover:bg-[#A50D26] active:scale-95"
+      {/* Main Song & Giant Tactile "Pedir la Palabra" Card */}
+      <div className="flex flex-col items-center rounded-3xl border border-slate-200 bg-white px-5 py-6 text-center shadow-card">
+        {currentSong && (
+          <div className="mb-5 w-full rounded-2xl border border-slate-100 bg-[#F8FAFC] px-4 py-3">
+            <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+              <Music className="h-3 w-3 text-[#1D4ED8]" />
+              Canción #{guessSong.currentSongIndex + 1} de{" "}
+              {guessSong.songs.length}
+            </p>
+            <p className="mt-1.5 text-3xl tracking-wider">
+              {currentSong.emojis}
+            </p>
+          </div>
         )}
-      >
-        {submitting ? (
-          <Loader2 className="h-12 w-12 animate-spin" />
-        ) : buzzer.status === "LOCKED" ? (
-          <>
-            <Lock className="mb-2 h-10 w-10" />
-            <span className="text-lg">BLOQUEADO</span>
-          </>
-        ) : myBuzz && myIndex === 0 ? (
-          <>
-            <Trophy className="mb-2 h-11 w-11 text-[#F3D57C]" />
-            <span>¡GANASTE!</span>
-            <span className="mt-1 font-mono text-xs font-semibold tabular-nums opacity-90">
-              +0.000s
-            </span>
-          </>
-        ) : myBuzz ? (
-          <>
-            <span className="text-3xl tabular-nums">#{myIndex + 1}</span>
-            <span className="mt-1 font-mono text-sm font-semibold tabular-nums">
-              +{(myBuzz.deltaMs / 1000).toFixed(3)}s
-            </span>
-          </>
+
+        {guessSong.status === "REVEALED" && currentSong ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={cn(
+              "w-full rounded-2xl border-2 p-5",
+              isMyTeamWinner
+                ? "border-emerald-400 bg-emerald-50/70"
+                : "border-slate-200 bg-[#F8FAFC]"
+            )}
+          >
+            {isMyTeamWinner && (
+              <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 font-display text-[11px] font-extrabold uppercase text-white">
+                <Trophy className="h-3.5 w-3.5" />
+                ¡+100 pts para tu equipo!
+              </span>
+            )}
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+              Canción revelada
+            </p>
+            <h3 className="mt-1 font-display text-2xl font-extrabold tracking-[-0.02em] text-slate-900">
+              {currentSong.title}
+            </h3>
+            <p className="mt-0.5 text-sm font-medium text-slate-500">
+              {currentSong.artist}
+            </p>
+          </motion.div>
         ) : (
           <>
-            <Bell className="mb-2 h-11 w-11" />
-            <span>¡PRESIONAR!</span>
-          </>
-        )}
-      </motion.button>
-
-      <div className="mt-6 min-h-[2.5rem]">
-        {buzzer.status === "LOCKED" ? (
-          <p className="text-sm font-medium text-slate-500">
-            Espera la señal del anfitrión para presionar.
-          </p>
-        ) : firstWinner ? (
-          <p className="text-sm font-semibold text-slate-700">
-            1er lugar:{" "}
-            <span className="text-[#022C70]">{firstWinner.playerName}</span>{" "}
-            <span className="font-normal text-slate-500">
-              ({firstWinner.department})
-            </span>
-          </p>
-        ) : (
-          <p className="font-display text-sm font-bold text-emerald-700">
-            ¡Timbre abierto! Toca lo más rápido posible.
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// 3. POLL PLAYER
-// ============================================================================
-
-function PollPlayerControl({
-  session,
-  modules,
-  submitting,
-  onVote,
-}: {
-  session: StoredPlayerSession;
-  modules: PartyModulesState;
-  submitting: boolean;
-  onVote: (optionKey: string) => Promise<boolean>;
-}) {
-  const { poll } = modules;
-  const myVote = poll.playerVotes[session.playerId];
-  const [optimisticVote, setOptimisticVote] = useState<string | null>(null);
-
-  useEffect(() => {
-    setOptimisticVote(null);
-  }, [poll.pollId]);
-
-  const chosen = myVote ?? optimisticVote;
-  const totalVotes = useMemo(
-    () => Object.values(poll.votes).reduce((acc, v) => acc + v, 0),
-    [poll.votes]
-  );
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-soft">
-        <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-          <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
-            <BarChart3 className="h-3.5 w-3.5" />
-            {poll.status === "OPEN" ? "Votación abierta" : "Votación cerrada"}
-          </span>
-          <span className="tabular-nums">{totalVotes} votos</span>
-        </div>
-        <h2 className="mt-2 font-display text-lg font-bold tracking-[-0.02em] text-slate-900">
-          {poll.question}
-        </h2>
-      </div>
-
-      <div className="max-h-[48dvh] space-y-2 overflow-y-auto pr-0.5">
-        {poll.options.map((opt, idx) => {
-          const key = String(idx);
-          const isSelected = chosen === key;
-          const count = poll.votes[key] ?? 0;
-          const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-          const disabled = poll.status !== "OPEN" || chosen !== null || submitting;
-
-          return (
+            {/* Giant Tactile Button: ✋ ¡Pedir la Palabra! */}
             <motion.button
-              key={key}
               type="button"
-              disabled={disabled}
-              whileTap={disabled ? undefined : { scale: 0.98 }}
+              disabled={isButtonDisabled}
+              whileTap={isButtonDisabled ? undefined : { scale: 0.93 }}
               onClick={async () => {
-                if (disabled) return;
-                if (typeof navigator !== "undefined") navigator.vibrate?.(25);
-                setOptimisticVote(key);
-                const ok = await onVote(key);
-                if (!ok) setOptimisticVote(null);
+                if (isButtonDisabled) return;
+                if (typeof navigator !== "undefined") navigator.vibrate?.(40);
+                setBuzzedLocally(true);
+                const ok = await onBuzzSong();
+                if (!ok) setBuzzedLocally(false);
               }}
               className={cn(
-                "relative flex w-full items-center justify-between overflow-hidden rounded-2xl border p-4 text-left shadow-soft transition",
-                isSelected
-                  ? "border-[#1D4ED8] bg-blue-50/70 ring-1 ring-[#1D4ED8]"
-                  : "border-slate-200 bg-white hover:border-slate-300"
+                "relative flex h-52 w-52 flex-col items-center justify-center rounded-full border-8 px-4 font-display shadow-2xl transition-all",
+                !teamNumber || guessSong.status === "WAITING"
+                  ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
+                  : isDismissed
+                    ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
+                    : isMyTeamFloor
+                      ? "border-emerald-200 bg-emerald-600 text-white"
+                      : myPosition !== null
+                        ? "border-blue-200 bg-[#022C70] text-white"
+                        : theme
+                          ? `border-white/50 ${theme.solidBg} text-white ring-4 ${theme.ring} active:scale-95`
+                          : "border-red-200 bg-[#C8102E] text-white"
               )}
             >
-              {(chosen !== null || poll.status === "CLOSED") && (
-                <div
-                  className="pointer-events-none absolute inset-y-0 left-0 bg-[#1D4ED8]/10 transition-all duration-300"
-                  style={{ width: `${pct}%` }}
-                />
-              )}
-              <div className="relative flex min-w-0 items-center gap-2.5">
-                {isSelected && (
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1D4ED8] text-white">
-                    <Check className="h-3 w-3 stroke-[3]" />
+              {submitting ? (
+                <Loader2 className="h-11 w-11 animate-spin" />
+              ) : !teamNumber || guessSong.status === "WAITING" ? (
+                <>
+                  <Lock className="mb-2 h-9 w-9" />
+                  <span className="text-base font-extrabold">EN ESPERA</span>
+                </>
+              ) : isDismissed ? (
+                <>
+                  <X className="mb-2 h-10 w-10" />
+                  <span className="text-base font-extrabold">TURNO PASADO</span>
+                </>
+              ) : isMyTeamFloor ? (
+                <>
+                  <Hand className="mb-1.5 h-11 w-11" />
+                  <span className="text-lg font-extrabold leading-tight">
+                    ¡TIENEN LA PALABRA!
                   </span>
-                )}
-                <span className="truncate font-display text-sm font-bold text-slate-900">
-                  {opt}
-                </span>
-              </div>
-
-              {(chosen !== null || poll.status === "CLOSED") && (
-                <span className="relative ml-2 shrink-0 font-mono text-xs font-bold tabular-nums text-[#022C70]">
-                  {pct}%
-                </span>
+                </>
+              ) : myPosition !== null ? (
+                <>
+                  <span className="text-3xl font-extrabold tabular-nums">
+                    #{myPosition}
+                  </span>
+                  <span className="mt-1 text-xs font-bold uppercase tracking-wider opacity-90">
+                    En fila #{myPosition}...
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="mb-1 text-4xl leading-none" aria-hidden="true">
+                    ✋
+                  </span>
+                  <span className="text-xl font-extrabold leading-tight">
+                    ¡Pedir la Palabra!
+                  </span>
+                </>
               )}
             </motion.button>
-          );
-        })}
-      </div>
 
-      {chosen !== null && (
-        <p className="text-center text-xs font-semibold text-emerald-700">
-          ¡Voto registrado! Mira los resultados en vivo en la pantalla gigante.
-        </p>
-      )}
+            {/* Clear Status Feedback Below Button */}
+            <div className="mt-5 min-h-[3rem] w-full">
+              {!teamNumber ? (
+                <p className="text-xs font-medium text-slate-500">
+                  Espera a que se asignen los equipos.
+                </p>
+              ) : guessSong.status === "WAITING" ? (
+                <p className="text-sm font-medium text-slate-500">
+                  Espera a que el animador abra el micrófono para esta canción.
+                </p>
+              ) : isMyTeamFloor ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
+                  <p className="font-display text-sm font-extrabold text-emerald-800">
+                    ¡Tu equipo tiene la palabra! Dila en voz alta
+                  </p>
+                </div>
+              ) : myPosition !== null ? (
+                <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-2.5">
+                  <p className="font-display text-sm font-bold text-[#022C70]">
+                    En fila #{myPosition}...
+                  </p>
+                  {activeSpeaker && (
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Respondiendo ahora: Equipo #{activeSpeaker.teamNumber} ·{" "}
+                      {activeSpeaker.playerName}
+                    </p>
+                  )}
+                </div>
+              ) : isDismissed ? (
+                <p className="text-sm font-medium text-slate-500">
+                  Tu equipo ya intentó en esta canción. ¡Prepárense para la
+                  siguiente!
+                </p>
+              ) : activeSpeaker ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5">
+                  <p className="text-xs font-bold text-amber-900">
+                    Está respondiendo: Equipo #{activeSpeaker.teamNumber} ·{" "}
+                    {activeSpeaker.playerName}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-amber-800">
+                    Si fallan pasa el turno — ¡pide la palabra para formarte!
+                  </p>
+                </div>
+              ) : (
+                <p className="font-display text-sm font-bold text-emerald-700">
+                  ¡Micrófono abierto! Toca el botón apenas sepas la canción.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -307,6 +307,7 @@ export function usePlayerSession(params: {
           playerId: json.player.playerId,
           playerName: json.player.playerName,
           department: json.player.department,
+          teamNumber: json.player.teamNumber,
           cartonNumber: json.player.cartonNumber,
           grid: json.player.grid,
           board: json.player.board,

@@ -2,29 +2,33 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3,
-  Bell,
   Check,
+  ChevronLeft,
   ChevronRight,
+  Dices,
   Eye,
+  EyeOff,
   Gift,
+  Hand,
   HelpCircle,
   Loader2,
-  Lock,
+  Music,
   Play,
   Plus,
   RotateCcw,
   Sparkles,
   Trash2,
   Trophy,
-  Unlock,
   Users,
+  X,
 } from "lucide-react";
+import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
 import { cn } from "@/lib/utils";
 import type {
   ActiveModule,
   PartyModulesState,
   PlayerItem,
+  TeamNumber,
 } from "@/types/game";
 
 interface PartyModulesAdminPanelProps {
@@ -99,20 +103,11 @@ export function PartyModulesAdminPanel({
       />
     );
   }
-  if (activeModule === "BUZZER") {
+  if (activeModule === "GUESS_SONG") {
     return (
-      <BuzzerAdminSection
+      <GuessSongAdminSection
         modules={modules}
-        busy={busy}
-        onAdminAction={onAdminAction}
-      />
-    );
-  }
-  if (activeModule === "POLL") {
-    return (
-      <PollAdminSection
-        modules={modules}
-        playersCount={players.length}
+        players={players}
         busy={busy}
         onAdminAction={onAdminAction}
       />
@@ -596,454 +591,522 @@ function TriviaAdminSection({
 }
 
 // ============================================================================
-// 2. BUZZER ADMIN
+// 2. ADIVINA LA CANCIÓN ADMIN (Equipos 1 al 5 + 12 Canciones + Cola en Vivo)
 // ============================================================================
 
-function BuzzerAdminSection({
+function GuessSongAdminSection({
   modules,
+  players,
   busy,
   onAdminAction,
 }: {
   modules: PartyModulesState;
+  players: PlayerItem[];
   busy: boolean;
   onAdminAction: (payload: Record<string, unknown>) => Promise<void>;
 }) {
-  const { buzzer } = modules;
-  const [promptDraft, setPromptDraft] = useState(buzzer.promptText);
+  const { guessSong } = modules;
+  const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
+  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
+  const waitingQueue = guessSong.buzzQueue.slice(1);
 
-  useEffect(() => {
-    setPromptDraft(buzzer.promptText);
-  }, [buzzer.promptText]);
+  const teamMembers = useMemo(() => {
+    const counts: Record<TeamNumber, PlayerItem[]> = {
+      1: [],
+      2: [],
+      3: [],
+      4: [],
+      5: [],
+    };
+    for (const p of players) {
+      if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
+        counts[p.teamNumber].push(p);
+      }
+    }
+    return counts;
+  }, [players]);
 
-  const firstWinner = buzzer.buzzes[0] ?? null;
-  const scoresList = useMemo(
+  const totalAssigned = useMemo(
     () =>
-      Object.values(buzzer.scores).sort((a, b) => b.points - a.points),
-    [buzzer.scores]
+      TEAM_NUMBERS.reduce((acc, num) => acc + teamMembers[num].length, 0),
+    [teamMembers]
   );
 
+  const hasTeamsReady = guessSong.teamsAssigned || totalAssigned > 0;
+  const activeStep: 1 | 2 | 3 = !hasTeamsReady
+    ? 1
+    : guessSong.status === "OPEN" && activeSpeaker
+      ? 3
+      : guessSong.status === "REVEALED"
+        ? 3
+        : 2;
+
   return (
-    <div className="space-y-6">
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
+    <div className="space-y-5">
+      {/* Header + Step 1: Equipos 1 al 5 */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-soft">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-[#C8102E]">
-              <Bell className="h-5 w-5" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#1D4ED8]">
+              <Music className="h-5 w-5" />
             </div>
             <div>
               <h2 className="font-display text-base font-bold tracking-[-0.02em] text-slate-900">
-                Control de Timbre (Buzzer)
+                Adivina la Canción · Equipos 1 al 5
               </h2>
-              <p className="text-xs text-slate-500">
-                Estado actual:{" "}
-                <strong
-                  className={cn(
-                    buzzer.status === "OPEN"
-                      ? "text-emerald-700"
-                      : buzzer.status === "WINNER"
-                        ? "text-[#C8102E]"
-                        : "text-slate-700"
-                  )}
-                >
-                  {buzzer.status === "OPEN"
-                    ? "TIMBRE ABIERTO"
-                    : buzzer.status === "WINNER"
-                      ? "GANADOR DETECTADO"
-                      : "BLOQUEADO"}
-                </strong>
+              <p className="text-xs tabular-nums text-slate-500">
+                Canción {guessSong.currentSongIndex + 1} de{" "}
+                {guessSong.songs.length} ·{" "}
+                <span className="font-semibold text-[#022C70]">
+                  {guessSong.status === "OPEN"
+                    ? "Micrófono abierto"
+                    : guessSong.status === "REVEALED"
+                      ? "Canción revelada"
+                      : "En espera"}
+                </span>
               </p>
             </div>
           </div>
-        </div>
 
-        <div className="mt-5">
-          <GuidedStepBar
-            steps={["1. Preparar", "2. Abrir Timbre", "3. Revelar y Puntuar"]}
-            activeStep={
-              buzzer.status === "LOCKED"
-                ? 1
-                : buzzer.status === "OPEN"
-                  ? 2
-                  : 3
-            }
-          />
-          <label className="block text-xs font-semibold text-slate-700">
-            Consigna o pregunta en pantalla (opcional)
-          </label>
-          <div className="mt-1.5 flex gap-2">
-            <input
-              type="text"
-              value={promptDraft}
-              onChange={(e) => setPromptDraft(e.target.value)}
-              placeholder="Ej. Nombra 3 productos o líneas de negocio..."
-              className="flex-1 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy || players.length === 0}
+              onClick={() => onAdminAction({ action: "ASSIGN_TEAMS" })}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#022C70] px-4 py-2 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#1D4ED8] disabled:opacity-50"
+            >
+              <Dices className="h-4 w-4" />
+              Asignar Equipos (1 al 5)
+            </button>
+
             <button
               type="button"
               disabled={busy}
               onClick={() =>
                 onAdminAction({
-                  action: "BUZZER_ACTION",
-                  subAction: "SET_PROMPT",
-                  promptText: promptDraft,
+                  action: "GUESS_SONG_ACTION",
+                  subAction: "RESET_SCORES",
                 })
               }
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E] disabled:opacity-50"
             >
-              Guardar texto
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reiniciar puntos
             </button>
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onAdminAction({
-                action: "BUZZER_ACTION",
-                subAction: "OPEN_BUZZER",
-                promptText: promptDraft,
-              })
-            }
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-display text-sm font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
-          >
-            <Unlock className="h-4 w-4" />
-            Abrir Timbre
-          </button>
+        <div className="mt-5">
+          <GuidedStepBar
+            steps={[
+              "1. Asignar Equipos",
+              "2. Abrir Canción",
+              "3. Palabra y Puntos",
+            ]}
+            activeStep={activeStep}
+          />
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              onAdminAction({
-                action: "BUZZER_ACTION",
-                subAction: "RESET_BUZZER",
-              })
-            }
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 font-display text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Lock className="h-4 w-4" />
-            Bloquear / Reiniciar Timbre
-          </button>
+          {/* 5 Teams Scoreboard + Member Counts */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            {TEAM_NUMBERS.map((num) => {
+              const theme = TEAM_THEMES[num];
+              const membersCount = teamMembers[num].length;
+              const score = guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ?? 0;
+              const isSpeaking =
+                guessSong.status === "OPEN" && activeSpeaker?.teamNumber === num;
+              const isWinner =
+                guessSong.status === "REVEALED" && guessSong.winnerTeam === num;
+
+              return (
+                <div
+                  key={num}
+                  className={cn(
+                    "relative rounded-2xl border p-3 transition",
+                    isSpeaking || isWinner
+                      ? `${theme.border} ${theme.softBg} ring-2 ${theme.ring}`
+                      : "border-slate-200/80 bg-[#F8FAFC]"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={cn(
+                        "inline-flex items-center rounded-lg px-2 py-0.5 font-display text-[11px] font-extrabold text-white",
+                        theme.solidBg
+                      )}
+                    >
+                      Equipo {num}
+                    </span>
+                    <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-500">
+                      {membersCount} {membersCount === 1 ? "jug." : "jugs."}
+                    </span>
+                  </div>
+                  <p className="mt-2 font-display text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-slate-900">
+                    {score}{" "}
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      pts
+                    </span>
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          {!hasTeamsReady && (
+            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-900">
+              Presiona <strong>Asignar Equipos (1 al 5)</strong> para repartir
+              aleatoriamente a los {players.length} participantes conectados.
+              Quien entre después se asignará automáticamente al equipo con
+              menos integrantes.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* Step 2: Selector de Canción (1 a 12) + Tarjeta Privada del Organizador */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-soft">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Paso 2 · Selector de Canción (1 a {guessSong.songs.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Elige una canción, abre el turno para pedir la palabra y revela el
+              resultado en el proyector.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || guessSong.currentSongIndex <= 0}
+              onClick={() =>
+                onAdminAction({
+                  action: "GUESS_SONG_ACTION",
+                  subAction: "SELECT_SONG",
+                  songIndex: Math.max(0, guessSong.currentSongIndex - 1),
+                })
+              }
+              aria-label="Canción anterior"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={
+                busy ||
+                guessSong.currentSongIndex >= guessSong.songs.length - 1
+              }
+              onClick={() =>
+                onAdminAction({
+                  action: "GUESS_SONG_ACTION",
+                  subAction: "SELECT_SONG",
+                  songIndex: Math.min(
+                    guessSong.songs.length - 1,
+                    guessSong.currentSongIndex + 1
+                  ),
+                })
+              }
+              aria-label="Siguiente canción"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {/* First Winner + Reaction Times + Points Award */}
-        {firstWinner && (
-          <div className="mt-6 rounded-2xl border border-[#D4AF37]/60 bg-amber-50/40 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C8102E]">
-                  ¡Primero en presionar! (+0.000s)
-                </p>
-                <p className="mt-1 font-display text-2xl font-extrabold tracking-[-0.02em] text-slate-900">
-                  {firstWinner.playerName}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {firstWinner.department}
-                </p>
+        {/* 1..12 Song Number Selector */}
+        <div className="mt-4 grid grid-cols-6 gap-2 sm:grid-cols-12">
+          {guessSong.songs.map((song, idx) => {
+            const isSelected = idx === guessSong.currentSongIndex;
+            return (
+              <button
+                key={song.id}
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "SELECT_SONG",
+                    songIndex: idx,
+                  })
+                }
+                title={`Canción #${idx + 1}: ${song.title}`}
+                className={cn(
+                  "flex h-9 items-center justify-center rounded-xl border font-display text-xs font-bold tabular-nums transition",
+                  isSelected
+                    ? "border-[#022C70] bg-[#022C70] text-white shadow-sm"
+                    : "border-slate-200 bg-[#F8FAFC] text-slate-600 hover:border-slate-300 hover:bg-white"
+                )}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Private Organizer Card (Emojis + Secret Answer) */}
+        {currentSong && (
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                <EyeOff className="h-3 w-3 text-[#C8102E]" />
+                Tarjeta privada del organizador · Canción #
+                {guessSong.currentSongIndex + 1}
+              </span>
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em]",
+                  guessSong.status === "OPEN"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : guessSong.status === "REVEALED"
+                      ? "bg-blue-100 text-[#022C70]"
+                      : "bg-slate-200 text-slate-600"
+                )}
+              >
+                {guessSong.status === "OPEN"
+                  ? "Abierto para pedir palabra"
+                  : guessSong.status === "REVEALED"
+                    ? "Respuesta revelada"
+                    : "Listo para abrir"}
+              </span>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="rounded-2xl border border-slate-200/80 bg-white px-5 py-3 text-center text-3xl tracking-wider shadow-sm sm:text-4xl">
+                {currentSong.emojis}
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    onAdminAction({
-                      action: "BUZZER_ACTION",
-                      subAction: "AWARD_POINTS",
-                      playerId: firstWinner.playerId,
-                      playerName: firstWinner.playerName,
-                      department: firstWinner.department,
-                      delta: 100,
-                    })
-                  }
-                  className="rounded-xl bg-emerald-600 px-4 py-2 font-display text-xs font-bold tabular-nums text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  +100 pts
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    onAdminAction({
-                      action: "BUZZER_ACTION",
-                      subAction: "AWARD_POINTS",
-                      playerId: firstWinner.playerId,
-                      playerName: firstWinner.playerName,
-                      department: firstWinner.department,
-                      delta: -50,
-                    })
-                  }
-                  className="rounded-xl bg-[#C8102E] px-4 py-2 font-display text-xs font-bold tabular-nums text-white transition hover:bg-[#A50D26] disabled:opacity-50"
-                >
-                  -50 pts
-                </button>
+              <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-3">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  Respuesta secreta
+                </p>
+                <p className="mt-0.5 font-display text-lg font-extrabold tracking-[-0.02em] text-slate-900">
+                  {currentSong.title}
+                </p>
+                <p className="text-xs font-medium text-slate-500">
+                  {currentSong.artist}
+                </p>
               </div>
             </div>
 
-            {buzzer.buzzes.length > 1 && (
-              <div className="mt-4 border-t border-amber-200/70 pt-3">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-                  Orden de llegada
-                </p>
-                <div className="space-y-1.5">
-                  {buzzer.buzzes.slice(0, 6).map((b, idx) => (
-                    <div
-                      key={b.playerId}
-                      className="flex items-center justify-between rounded-lg bg-white/80 px-3 py-1.5 text-xs"
-                    >
-                      <span className="font-semibold text-slate-800">
-                        #{idx + 1} {b.playerName}{" "}
-                        <span className="font-normal text-slate-500">
-                          ({b.department})
-                        </span>
-                      </span>
-                      <span className="font-mono font-bold tabular-nums text-[#022C70]">
-                        +{(b.deltaMs / 1000).toFixed(3)}s
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "OPEN_BUZZ",
+                    songIndex: guessSong.currentSongIndex,
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Hand className="h-4 w-4" />
+                Abrir Pedir Palabra
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || guessSong.status === "REVEALED"}
+                onClick={() =>
+                  onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "REVEAL_SONG",
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-xl bg-[#022C70] px-5 py-2.5 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#1D4ED8] disabled:opacity-50"
+              >
+                <Eye className="h-4 w-4" />
+                Revelar Canción en Proyector
+              </button>
+
+              {guessSong.status === "REVEALED" &&
+                guessSong.currentSongIndex < guessSong.songs.length - 1 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "GUESS_SONG_ACTION",
+                        subAction: "SELECT_SONG",
+                        songIndex: guessSong.currentSongIndex + 1,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-display text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Siguiente Canción
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+            </div>
           </div>
         )}
       </section>
 
-      {scoresList.length > 0 && (
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-soft">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-            Marcador del Timbre
-          </h3>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {scoresList.map((s) => (
-              <div
-                key={s.playerId}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {s.playerName}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-500">
-                    {s.department}
-                  </p>
-                </div>
-                <span className="font-display text-sm font-bold tabular-nums text-[#022C70]">
-                  {s.points} pts
-                </span>
-              </div>
-            ))}
+      {/* Step 3: Live Buzz Queue ("Pedir la Palabra") */}
+      <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-soft">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Paso 3 · Cola en Vivo (&ldquo;Pedir la Palabra&rdquo;)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Compiten equipos distintos: el primer equipo en fila responde en
+              voz alta.
+            </p>
           </div>
-        </section>
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// 3. POLL ADMIN
-// ============================================================================
-
-function PollAdminSection({
-  modules,
-  playersCount,
-  busy,
-  onAdminAction,
-}: {
-  modules: PartyModulesState;
-  playersCount: number;
-  busy: boolean;
-  onAdminAction: (payload: Record<string, unknown>) => Promise<void>;
-}) {
-  const { poll } = modules;
-  const [question, setQuestion] = useState(poll.question);
-  const [usePlayers, setUsePlayers] = useState(
-    poll.allowConnectedPlayersAsOptions
-  );
-  const [optionsText, setOptionsText] = useState(
-    poll.allowConnectedPlayersAsOptions
-      ? "Administración\nOperaciones\nVentas\nIT\nSYSO\nRRHH"
-      : poll.options.join("\n")
-  );
-
-  const totalVotes = useMemo(
-    () => Object.values(poll.votes).reduce((acc, v) => acc + v, 0),
-    [poll.votes]
-  );
-
-  const handleLaunchPoll = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsedOptions = optionsText
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    await onAdminAction({
-      action: "POLL_ACTION",
-      subAction: "START_POLL",
-      question,
-      options: parsedOptions,
-      allowConnectedPlayersAsOptions: usePlayers,
-    });
-  };
-
-  return (
-    <div className="space-y-6">
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#1D4ED8]">
-              <BarChart3 className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold tracking-[-0.02em] text-slate-900">
-                Votación / Encuesta en Vivo
-              </h2>
-              <p className="text-xs tabular-nums text-slate-500">
-                Estado:{" "}
-                <strong
-                  className={
-                    poll.status === "OPEN" ? "text-emerald-700" : "text-slate-600"
-                  }
-                >
-                  {poll.status === "OPEN" ? "ABIERTA" : "CERRADA"}
-                </strong>{" "}
-                · {totalVotes} votos recibidos
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {poll.status === "OPEN" ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  onAdminAction({
-                    action: "POLL_ACTION",
-                    subAction: "CLOSE_POLL",
-                  })
-                }
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cerrar votación
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  onAdminAction({
-                    action: "POLL_ACTION",
-                    subAction: "REOPEN_POLL",
-                  })
-                }
-                className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-              >
-                Reabrir votación actual
-              </button>
-            )}
-          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-600">
+            {guessSong.buzzQueue.length} en fila
+          </span>
         </div>
 
-        <form onSubmit={handleLaunchPoll} className="mt-5 space-y-4">
-          <GuidedStepBar
-            steps={["1. Preparar", "2. Lanzar en Vivo", "3. Cerrar y Ver"]}
-            activeStep={
-              poll.status === "OPEN"
-                ? 2
-                : totalVotes > 0
-                  ? 3
-                  : 1
-            }
-          />
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">
-              Pregunta de la encuesta
-            </label>
-            <input
-              type="text"
-              required
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ej. ¿Quién del equipo siempre trae el mejor ambiente?"
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-            />
-          </div>
-
-          <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
-            <input
-              type="checkbox"
-              checked={usePlayers}
-              onChange={(e) => setUsePlayers(e.target.checked)}
-              className="h-4 w-4 accent-[#022C70]"
-            />
-            <div className="text-xs">
-              <p className="font-semibold text-slate-900">
-                Usar jugadores conectados como opciones ({playersCount} activos)
-              </p>
-              <p className="text-slate-500">
-                Ideal para dinámicas &ldquo;¿Quién del equipo...?&rdquo; en vivo.
-              </p>
-            </div>
-          </label>
-
-          {!usePlayers && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Opciones (una por línea)
-              </label>
-              <textarea
-                rows={4}
-                value={optionsText}
-                onChange={(e) => setOptionsText(e.target.value)}
-                placeholder={"Opción 1\nOpción 2\nOpción 3"}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
-              />
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#022C70] px-5 py-2.5 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+        {guessSong.status === "REVEALED" && guessSong.winnerTeam ? (
+          <div
+            className={cn(
+              "mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4",
+              TEAM_THEMES[guessSong.winnerTeam].border,
+              TEAM_THEMES[guessSong.winnerTeam].softBg
+            )}
           >
-            <Play className="h-3.5 w-3.5" />
-            Lanzar Nueva Votación
-          </button>
-        </form>
-
-        {/* Live Results Preview */}
-        {poll.options.length > 0 && (
-          <div className="mt-6 border-t border-slate-100 pt-5">
-            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-              Resultados en vivo ({totalVotes} votos)
-            </p>
-            <div className="space-y-2.5">
-              {poll.options.map((opt, idx) => {
-                const count = poll.votes[String(idx)] ?? 0;
-                const pct =
-                  totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-                return (
-                  <div key={idx} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs font-semibold">
-                      <span className="truncate text-slate-800">{opt}</span>
-                      <span className="font-mono tabular-nums text-slate-500">
-                        {count} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-[#1D4ED8] transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="flex items-center gap-3">
+              <span
+                className={cn(
+                  "flex h-10 w-10 items-center justify-center rounded-xl text-white",
+                  TEAM_THEMES[guessSong.winnerTeam].solidBg
+                )}
+              >
+                <Trophy className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="font-display text-sm font-extrabold text-slate-900">
+                  ¡+100 pts para el Equipo #{guessSong.winnerTeam}!
+                </p>
+                <p className="text-xs text-slate-600">
+                  Canción revelada en proyector: {currentSong?.title}
+                </p>
+              </div>
             </div>
+          </div>
+        ) : activeSpeaker ? (
+          <div className="mt-4 space-y-3">
+            {/* 1st Team in Queue */}
+            <div
+              className={cn(
+                "rounded-2xl border-2 p-5",
+                TEAM_THEMES[activeSpeaker.teamNumber].border,
+                TEAM_THEMES[activeSpeaker.teamNumber].softBg
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 font-display text-[11px] font-extrabold uppercase tracking-[0.1em] text-white",
+                      TEAM_THEMES[activeSpeaker.teamNumber].solidBg
+                    )}
+                  >
+                    <Hand className="h-3.5 w-3.5" />
+                    1.º Tiene la palabra · Equipo #{activeSpeaker.teamNumber}
+                  </span>
+                  <p className="mt-2 font-display text-2xl font-extrabold tracking-[-0.02em] text-slate-900">
+                    {activeSpeaker.playerName}
+                  </p>
+                  <p className="text-xs font-medium text-slate-600">
+                    {activeSpeaker.department}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "GUESS_SONG_ACTION",
+                        subAction: "MARK_CORRECT",
+                        teamNumber: activeSpeaker.teamNumber,
+                        delta: 100,
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-display text-xs font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Check className="h-4 w-4 stroke-[3]" />
+                    Correcto (+100 pts Equipo #{activeSpeaker.teamNumber})
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "GUESS_SONG_ACTION",
+                        subAction: "PASS_TURN",
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#C8102E] px-5 py-3 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#A50D26] disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4 stroke-[3]" />
+                    Incorrecto (Pasar turno)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Remaining Teams Waiting in Queue */}
+            {waitingQueue.length > 0 && (
+              <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                  Siguientes en fila
+                </p>
+                <div className="space-y-1.5">
+                  {waitingQueue.map((entry, idx) => {
+                    const theme = TEAM_THEMES[entry.teamNumber];
+                    return (
+                      <div
+                        key={entry.playerId}
+                        className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-slate-400">
+                            {idx + 2}.º
+                          </span>
+                          <span
+                            className={cn(
+                              "rounded-md px-2 py-0.5 font-display text-[10px] font-bold text-white",
+                              theme.solidBg
+                            )}
+                          >
+                            Equipo #{entry.teamNumber}
+                          </span>
+                          <span className="font-semibold text-slate-800">
+                            {entry.playerName}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-400">
+                          +{(entry.deltaMs / 1000).toFixed(2)}s
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] px-4 py-8 text-center">
+            <p className="font-display text-sm font-bold text-slate-600">
+              {guessSong.status === "OPEN"
+                ? "Micrófono abierto · Esperando que un equipo pida la palabra..."
+                : "Presiona «Abrir Pedir Palabra» para activar el botón en todos los celulares."}
+            </p>
+            {guessSong.dismissedTeams.length > 0 && (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Equipos que ya intentaron en esta canción:{" "}
+                {guessSong.dismissedTeams.map((t) => `#${t}`).join(", ")}
+              </p>
+            )}
           </div>
         )}
       </section>
