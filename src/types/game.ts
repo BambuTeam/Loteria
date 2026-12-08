@@ -58,6 +58,7 @@ export interface TriviaQuestion {
   question: string;
   options: [string, string, string, string];
   correctIndex: number;
+  timeLimitSec?: number;
   category?: string;
 }
 
@@ -85,6 +86,10 @@ export interface TriviaModuleState {
   questionStartedAt: number | null;
   durationSec: number;
   questions: TriviaQuestion[];
+  /** Tracks default question bank version so legacy unmodified banks auto-upgrade */
+  bankVersion?: number;
+  /** True once an admin edits, adds, deletes, or reorders questions */
+  questionsCustomized?: boolean;
   answersByQuestion: Record<string, Record<string, TriviaPlayerAnswer>>;
   scores: Record<string, TriviaScoreEntry>;
   /** Server-filtered podium excluding non-prize-eligible players (computed without exposing flags) */

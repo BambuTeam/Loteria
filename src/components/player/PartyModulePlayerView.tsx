@@ -5,6 +5,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import {
   Check,
+  Clock,
   Gift,
   Hand,
   HelpCircle,
@@ -421,10 +422,28 @@ function TriviaPlayerControl({
     : null;
   const myScore = trivia.scores[session.playerId];
   const [optimisticOption, setOptimisticOption] = useState<number | null>(null);
+  const effectiveDurationSec =
+    trivia.durationSec || question?.timeLimitSec || 20;
+  const [remainingSec, setRemainingSec] = useState(effectiveDurationSec);
 
   useEffect(() => {
     setOptimisticOption(null);
   }, [question?.id, trivia.questionStartedAt]);
+
+  useEffect(() => {
+    if (trivia.status !== "QUESTION" || !trivia.questionStartedAt) {
+      setRemainingSec(effectiveDurationSec);
+      return;
+    }
+    const durationMs = Math.max(5000, effectiveDurationSec * 1000);
+    const tick = () => {
+      const elapsed = Date.now() - (trivia.questionStartedAt ?? Date.now());
+      setRemainingSec(Math.ceil(Math.max(0, durationMs - elapsed) / 1000));
+    };
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [trivia.status, trivia.questionStartedAt, effectiveDurationSec]);
 
   const myRank = useMemo(() => {
     const sorted = Object.values(trivia.scores).sort(
@@ -476,13 +495,26 @@ function TriviaPlayerControl({
   return (
     <div className="space-y-4">
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-soft">
-        <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
           <span>
             Pregunta {trivia.currentQuestionIndex + 1}/{trivia.questions.length}
           </span>
-          <span className="font-display font-bold tabular-nums text-[#022C70]">
-            {myScore?.points ?? 0} pts
-          </span>
+          <div className="flex items-center gap-2">
+            {!isReveal && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-display text-[11px] font-extrabold tabular-nums text-white",
+                  remainingSec <= 5 ? "bg-[#C8102E]" : "bg-[#1D4ED8]"
+                )}
+              >
+                <Clock className="h-3 w-3" />
+                {remainingSec}s
+              </span>
+            )}
+            <span className="font-display font-bold tabular-nums text-[#022C70]">
+              {myScore?.points ?? 0} pts
+            </span>
+          </div>
         </div>
         <h2 className="mt-2 font-display text-lg font-bold leading-snug tracking-[-0.02em] text-slate-900">
           {question.question}

@@ -2,20 +2,26 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Dices,
   Eye,
   EyeOff,
   Gift,
+  GripVertical,
   Hand,
   HelpCircle,
   Loader2,
   Music,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
+  Save,
   Sparkles,
   Square,
   Trash2,
@@ -38,6 +44,7 @@ import type {
   PartyModulesState,
   PlayerItem,
   TeamNumber,
+  TriviaQuestion,
 } from "@/types/game";
 
 interface PartyModulesAdminPanelProps {
@@ -136,6 +143,177 @@ export function PartyModulesAdminPanel({
 // 1. TRIVIA ADMIN
 // ============================================================================
 
+interface TriviaQuestionDraft {
+  question: string;
+  category: string;
+  timeLimitSec: number;
+  options: [string, string, string, string];
+  correctIndex: number;
+}
+
+function TriviaQuestionForm({
+  initial,
+  submitLabel,
+  busy,
+  onCancel,
+  onSubmit,
+}: {
+  initial: TriviaQuestionDraft;
+  submitLabel: string;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (draft: TriviaQuestionDraft) => Promise<void>;
+}) {
+  const [question, setQuestion] = useState(initial.question);
+  const [category, setCategory] = useState(initial.category);
+  const [timeLimitSec, setTimeLimitSec] = useState(initial.timeLimitSec);
+  const [options, setOptions] = useState<[string, string, string, string]>([
+    ...initial.options,
+  ] as [string, string, string, string]);
+  const [correctIndex, setCorrectIndex] = useState(initial.correctIndex);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!question.trim() || options.some((o) => !o.trim())) return;
+    await onSubmit({
+      question: question.trim(),
+      category: category.trim() || "Cultura Tritech",
+      timeLimitSec: Math.max(5, Math.min(90, Math.floor(timeLimitSec) || 20)),
+      options: options.map((o) => o.trim()) as [string, string, string, string],
+      correctIndex,
+    });
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-4"
+    >
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+        <div className="sm:col-span-7">
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+            Pregunta
+          </label>
+          <input
+            type="text"
+            required
+            maxLength={260}
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="Escribe la pregunta de Trivia..."
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+          />
+        </div>
+        <div className="sm:col-span-3">
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+            Categoría
+          </label>
+          <input
+            type="text"
+            maxLength={48}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            placeholder="Cultura Tritech"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+            Tiempo (s)
+          </label>
+          <input
+            type="number"
+            min={5}
+            max={90}
+            value={timeLimitSec}
+            onChange={(e) =>
+              setTimeLimitSec(
+                Math.max(5, Math.min(90, Number(e.target.value) || 20))
+              )
+            }
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center font-mono text-sm font-bold tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div>
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+          Opciones A–D (haz clic en la letra para marcar la correcta)
+        </p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {options.map((opt, idx) => (
+            <div key={idx} className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCorrectIndex(idx)}
+                title={`Marcar opción ${OPTION_LETTERS[idx]} como respuesta correcta`}
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border font-display text-xs font-bold transition",
+                  correctIndex === idx
+                    ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                    : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                )}
+              >
+                {correctIndex === idx ? (
+                  <Check className="h-4 w-4 stroke-[3]" />
+                ) : (
+                  OPTION_LETTERS[idx]
+                )}
+              </button>
+              <input
+                type="text"
+                required
+                maxLength={140}
+                value={opt}
+                onChange={(e) => {
+                  const next = [...options] as [string, string, string, string];
+                  next[idx] = e.target.value;
+                  setOptions(next);
+                }}
+                placeholder={`Opción ${OPTION_LETTERS[idx]}`}
+                className={cn(
+                  "w-full rounded-xl border bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none",
+                  correctIndex === idx
+                    ? "border-emerald-300 ring-1 ring-emerald-500/20"
+                    : "border-slate-200"
+                )}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <span className="text-[11px] font-medium text-slate-500">
+          Respuesta correcta:{" "}
+          <strong className="text-emerald-700">
+            Opción {OPTION_LETTERS[correctIndex]}
+          </strong>{" "}
+          · Límite: <strong className="text-slate-700">{timeLimitSec}s</strong>
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-4 py-1.5 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {submitLabel}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 function TriviaAdminSection({
   modules,
   playersCount,
@@ -153,17 +331,37 @@ function TriviaAdminSection({
     ? Object.values(trivia.answersByQuestion[currentQ.id] ?? {})
     : [];
 
-  const [durationSec, setDurationSec] = useState(trivia.durationSec || 20);
+  const [durationSec, setDurationSec] = useState(
+    currentQ?.timeLimitSec ?? trivia.durationSec ?? 20
+  );
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newQuestion, setNewQuestion] = useState("");
-  const [newCategory, setNewCategory] = useState("Convivio Navideño");
-  const [newOptions, setNewOptions] = useState<[string, string, string, string]>([
-    "",
-    "",
-    "",
-    "",
-  ]);
-  const [newCorrectIndex, setNewCorrectIndex] = useState(0);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(
+    null
+  );
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmRestoreDefaults, setConfirmRestoreDefaults] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDurationSec(currentQ?.timeLimitSec ?? trivia.durationSec ?? 20);
+  }, [currentQ?.id, currentQ?.timeLimitSec, trivia.durationSec]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  const flashNotice = (msg: string) => {
+    setSaveNotice(msg);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setSaveNotice(null);
+    }, 3200);
+  };
 
   const topScores = useMemo(() => {
     const source =
@@ -171,28 +369,75 @@ function TriviaAdminSection({
     return [...source].sort((a, b) => b.points - a.points).slice(0, 8);
   }, [trivia.officialLeaderboard, trivia.scores]);
 
-  const handleAddQuestion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newQuestion.trim() || newOptions.some((o) => !o.trim())) return;
+  const handleAddQuestion = async (draft: TriviaQuestionDraft) => {
     await onAdminAction({
       action: "TRIVIA_ACTION",
       subAction: "ADD_QUESTION",
-      question: {
-        question: newQuestion.trim(),
-        category: newCategory.trim() || "General",
-        options: newOptions.map((o) => o.trim()) as [
-          string,
-          string,
-          string,
-          string,
-        ],
-        correctIndex: newCorrectIndex,
-      },
+      question: draft,
     });
-    setNewQuestion("");
-    setNewOptions(["", "", "", ""]);
-    setNewCorrectIndex(0);
     setShowAddForm(false);
+    flashNotice("Pregunta agregada y guardada en DynamoDB.");
+  };
+
+  const handleUpdateQuestion = async (
+    questionId: string,
+    draft: TriviaQuestionDraft
+  ) => {
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "UPDATE_QUESTION",
+      questionId,
+      question: { id: questionId, ...draft },
+    });
+    setEditingQuestionId(null);
+    flashNotice("Pregunta actualizada en tiempo real.");
+  };
+
+  const handleDeleteQuestion = async (questionId: string) => {
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "DELETE_QUESTION",
+      questionId,
+    });
+    setConfirmDeleteId(null);
+    if (editingQuestionId === questionId) setEditingQuestionId(null);
+    flashNotice("Pregunta eliminada del banco.");
+  };
+
+  const handleReorder = async (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= trivia.questions.length ||
+      toIndex >= trivia.questions.length
+    ) {
+      return;
+    }
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "REORDER_QUESTIONS",
+      fromIndex,
+      toIndex,
+    });
+    flashNotice("Orden de preguntas actualizado.");
+  };
+
+  const handleRestoreDefaults = async () => {
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "RESTORE_DEFAULT_QUESTIONS",
+    });
+    setConfirmRestoreDefaults(false);
+    setEditingQuestionId(null);
+    setShowAddForm(false);
+    flashNotice("Banco restaurado a las 10 preguntas oficiales de Grupo Tritech.");
+  };
+
+  const openEditQuestion = (q: TriviaQuestion) => {
+    setShowAddForm(false);
+    setConfirmDeleteId(null);
+    setEditingQuestionId((prev) => (prev === q.id ? null : q.id));
   };
 
   return (
@@ -227,7 +472,9 @@ function TriviaAdminSection({
                 max={90}
                 value={durationSec}
                 onChange={(e) =>
-                  setDurationSec(Math.max(5, Math.min(90, Number(e.target.value) || 20)))
+                  setDurationSec(
+                    Math.max(5, Math.min(90, Number(e.target.value) || 20))
+                  )
                 }
                 className="w-12 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-center font-mono text-xs font-bold tabular-nums text-slate-900"
               />
@@ -253,7 +500,11 @@ function TriviaAdminSection({
         {currentQ && (
           <div className="mt-5">
             <GuidedStepBar
-              steps={["1. Preparar", "2. Lanzar en Vivo", "3. Revelar Resultado"]}
+              steps={[
+                "1. Preparar",
+                "2. Lanzar en Vivo",
+                "3. Revelar Resultado",
+              ]}
               activeStep={
                 trivia.status === "IDLE"
                   ? 1
@@ -263,9 +514,15 @@ function TriviaAdminSection({
               }
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-600">
-                {currentQ.category || "General"}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-600">
+                  {currentQ.category || "Cultura Tritech"}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-600">
+                  <Clock className="h-3 w-3 text-[#1D4ED8]" />
+                  {currentQ.timeLimitSec ?? 20}s
+                </span>
+              </div>
               <span className="font-display text-xs font-bold tabular-nums text-[#1D4ED8]">
                 {currentAnswers.length} / {playersCount} respuestas recibidas
               </span>
@@ -297,7 +554,7 @@ function TriviaAdminSection({
                           "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-display text-xs font-bold",
                           isCorrect
                             ? "bg-emerald-600 text-white"
-                            : "bg-white border border-slate-200 text-slate-600"
+                            : "border border-slate-200 bg-white text-slate-600"
                         )}
                       >
                         {OPTION_LETTERS[idx]}
@@ -414,179 +671,306 @@ function TriviaAdminSection({
         </section>
       )}
 
-      {/* Question Bank + Quick Add Form */}
+      {/* Question Bank + Full CRUD & Reorder Editor */}
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-soft">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-sm font-bold text-slate-900">
-              Banco de Preguntas ({trivia.questions.length})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Haz clic en cualquier pregunta para seleccionarla o agrega una nueva.
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Banco de Preguntas ({trivia.questions.length})
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                En vivo · DynamoDB
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Edita, agrega, elimina o arrastra/reordena preguntas. Los cambios se sincronizan al instante con el Proyector y celulares.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 font-display text-xs font-bold text-white hover:bg-[#1D4ED8]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Nueva pregunta
-          </button>
-        </div>
 
-        {showAddForm && (
-          <form
-            onSubmit={handleAddQuestion}
-            className="mt-4 space-y-3 rounded-2xl border border-blue-200 bg-blue-50/35 p-4"
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <input
-                type="text"
-                required
-                value={newQuestion}
-                onChange={(e) => setNewQuestion(e.target.value)}
-                placeholder="Escribe la pregunta..."
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none sm:col-span-2"
-              />
-              <input
-                type="text"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder="Categoría (opcional)"
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {newOptions.map((opt, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setNewCorrectIndex(idx)}
-                    title="Marcar como respuesta correcta"
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border font-display text-xs font-bold transition",
-                      newCorrectIndex === idx
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
-                    )}
-                  >
-                    {newCorrectIndex === idx ? (
-                      <Check className="h-4 w-4" />
-                    ) : (
-                      OPTION_LETTERS[idx]
-                    )}
-                  </button>
-                  <input
-                    type="text"
-                    required
-                    value={opt}
-                    onChange={(e) => {
-                      const next = [...newOptions] as [
-                        string,
-                        string,
-                        string,
-                        string,
-                      ];
-                      next[idx] = e.target.value;
-                      setNewOptions(next);
-                    }}
-                    placeholder={`Opción ${OPTION_LETTERS[idx]}`}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
-                  />
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-[11px] font-medium text-slate-500">
-                Respuesta correcta seleccionada:{" "}
-                <strong className="text-emerald-700">
-                  Opción {OPTION_LETTERS[newCorrectIndex]}
-                </strong>
-              </span>
-              <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {confirmRestoreDefaults ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-amber-900">
+                  ¿Restaurar 10 base?
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600"
+                  disabled={busy}
+                  onClick={handleRestoreDefaults}
+                  className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
                 >
-                  Cancelar
+                  Sí
                 </button>
                 <button
-                  type="submit"
+                  type="button"
                   disabled={busy}
-                  className="rounded-xl bg-[#022C70] px-4 py-1.5 font-display text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  onClick={() => setConfirmRestoreDefaults(false)}
+                  className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
                 >
-                  Guardar pregunta
+                  No
                 </button>
               </div>
-            </div>
-          </form>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmRestoreDefaults(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restaurar base
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setEditingQuestionId(null);
+                setShowAddForm((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Nueva pregunta
+            </button>
+          </div>
+        </div>
+
+        {saveNotice && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+            <Check className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{saveNotice}</span>
+          </div>
         )}
 
-        <ul className="mt-4 divide-y divide-slate-100">
+        {showAddForm && (
+          <div className="mt-4">
+            <TriviaQuestionForm
+              initial={{
+                question: "",
+                category: "Cultura Tritech",
+                timeLimitSec: 20,
+                options: ["", "", "", ""],
+                correctIndex: 0,
+              }}
+              submitLabel="Agregar pregunta"
+              busy={busy}
+              onCancel={() => setShowAddForm(false)}
+              onSubmit={handleAddQuestion}
+            />
+          </div>
+        )}
+
+        <ul className="mt-4 space-y-2">
           {trivia.questions.map((q, idx) => {
             const isActive = idx === trivia.currentQuestionIndex;
+            const isEditing = editingQuestionId === q.id;
+            const isConfirmingDelete = confirmDeleteId === q.id;
+            const isDragTarget =
+              dragIndex !== null && dragOverIndex === idx && dragIndex !== idx;
+
             return (
               <li
                 key={q.id}
+                draggable={!busy && !isEditing}
+                onDragStart={() => setDragIndex(idx)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragOverIndex !== idx) setDragOverIndex(idx);
+                }}
+                onDragLeave={() => {
+                  if (dragOverIndex === idx) setDragOverIndex(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = dragIndex;
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                  if (from !== null && from !== idx) {
+                    void handleReorder(from, idx);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }}
                 className={cn(
-                  "flex items-center justify-between gap-3 py-2.5",
-                  isActive && "bg-blue-50/40 -mx-3 px-3 rounded-xl"
+                  "rounded-2xl border p-3 transition",
+                  isDragTarget
+                    ? "border-[#1D4ED8] bg-blue-50/70 ring-2 ring-[#1D4ED8]/25"
+                    : isActive
+                      ? "border-blue-200 bg-blue-50/45"
+                      : "border-slate-200/80 bg-[#F8FAFC]/60 hover:border-slate-300/80 hover:bg-white"
                 )}
               >
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    onAdminAction({
-                      action: "TRIVIA_ACTION",
-                      subAction: "START_QUESTION",
-                      questionIndex: idx,
-                      durationSec,
-                    })
-                  }
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                >
-                  <span
-                    className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums",
-                      isActive
-                        ? "bg-[#1D4ED8] text-white"
-                        : "bg-slate-100 text-slate-500"
-                    )}
-                  >
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {q.question}
-                    </p>
-                    <p className="truncate text-[11px] text-slate-500">
-                      {q.category || "General"} · Correcta:{" "}
-                      {OPTION_LETTERS[q.correctIndex]} ({q.options[q.correctIndex]})
-                    </p>
-                  </div>
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      title="Arrastra para reordenar"
+                      className="hidden cursor-grab text-slate-300 hover:text-slate-500 active:cursor-grabbing sm:inline-flex"
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </span>
 
-                {trivia.questions.length > 1 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      onAdminAction({
-                        action: "TRIVIA_ACTION",
-                        subAction: "DELETE_QUESTION",
-                        questionId: q.id,
-                      })
-                    }
-                    title="Eliminar pregunta"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        onAdminAction({
+                          action: "TRIVIA_ACTION",
+                          subAction: "SELECT_QUESTION",
+                          questionIndex: idx,
+                        })
+                      }
+                      title="Seleccionar esta pregunta para prepararla"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <span
+                        className={cn(
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums",
+                          isActive
+                            ? "bg-[#1D4ED8] text-white"
+                            : "bg-white border border-slate-200 text-slate-600"
+                        )}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {q.question}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {q.category || "Cultura Tritech"} ·{" "}
+                          <span className="font-mono font-semibold text-slate-600">
+                            {q.timeLimitSec ?? 20}s
+                          </span>{" "}
+                          · Correcta:{" "}
+                          <span className="font-semibold text-emerald-700">
+                            {OPTION_LETTERS[q.correctIndex]} (
+                            {q.options[q.correctIndex]})
+                          </span>
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Row Action Controls: Launch, Reorder Up/Down, Edit, Delete */}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        onAdminAction({
+                          action: "TRIVIA_ACTION",
+                          subAction: "START_QUESTION",
+                          questionIndex: idx,
+                          durationSec: q.timeLimitSec ?? durationSec,
+                        })
+                      }
+                      title="Iniciar esta pregunta en vivo ahora"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#1D4ED8] transition hover:bg-[#1D4ED8] hover:text-white disabled:opacity-40"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy || idx === 0}
+                      onClick={() => handleReorder(idx, idx - 1)}
+                      title="Subir orden"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy || idx === trivia.questions.length - 1}
+                      onClick={() => handleReorder(idx, idx + 1)}
+                      title="Bajar orden"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900 disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openEditQuestion(q)}
+                      title="Editar pregunta"
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg border transition disabled:opacity-40",
+                        isEditing
+                          ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
+                          : "border-slate-200 bg-white text-slate-500 hover:border-blue-200 hover:bg-blue-50 hover:text-[#1D4ED8]"
+                      )}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+
+                    {trivia.questions.length > 1 &&
+                      (isConfirmingDelete ? (
+                        <div className="flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-0.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeleteQuestion(q.id)}
+                            className="rounded-md bg-[#C8102E] px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
+                          >
+                            Borrar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="p-0.5 text-slate-500 hover:text-slate-700"
+                            title="Cancelar"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingQuestionId(null);
+                            setConfirmDeleteId(q.id);
+                          }}
+                          title="Eliminar pregunta"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E] disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                {isEditing && (
+                  <div className="mt-3">
+                    <TriviaQuestionForm
+                      key={q.id}
+                      initial={{
+                        question: q.question,
+                        category: q.category || "Cultura Tritech",
+                        timeLimitSec: q.timeLimitSec ?? 20,
+                        options: [...q.options] as [
+                          string,
+                          string,
+                          string,
+                          string,
+                        ],
+                        correctIndex: q.correctIndex,
+                      }}
+                      submitLabel="Guardar cambios"
+                      busy={busy}
+                      onCancel={() => setEditingQuestionId(null)}
+                      onSubmit={(draft) => handleUpdateQuestion(q.id, draft)}
+                    />
+                  </div>
                 )}
               </li>
             );

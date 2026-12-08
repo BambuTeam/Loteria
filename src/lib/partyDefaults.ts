@@ -1,4 +1,12 @@
 import { cloneSongsManifest } from "@/lib/songsManifest";
+import {
+  DEFAULT_TRIVIA_QUESTIONS,
+  DEFAULT_TRIVIA_TIME_LIMIT_SEC,
+  TRIVIA_BANK_VERSION,
+  cloneDefaultTriviaQuestions,
+  isLegacyDefaultTriviaBank,
+  sanitizeTimeLimitSec,
+} from "@/lib/triviaQuestions";
 import type {
   ActiveModule,
   PartyModulesState,
@@ -6,6 +14,8 @@ import type {
   TeamScoresMap,
   TriviaQuestion,
 } from "@/types/game";
+
+export { DEFAULT_TRIVIA_QUESTIONS };
 
 export const TEAM_NUMBERS: readonly TeamNumber[] = [1, 2, 3, 4, 5] as const;
 
@@ -101,135 +111,16 @@ export function normalizeActiveModule(raw?: string | null): ActiveModule {
   return "LOTERIA";
 }
 
-export const DEFAULT_TRIVIA_QUESTIONS: TriviaQuestion[] = [
-  {
-    id: "trv-1",
-    category: "Identidad Corporativa",
-    question:
-      "¿Cuántos años de trayectoria celebra el sello conmemorativo oficial de Grupo Tritech?",
-    options: [
-      "Más de 25 años",
-      "Más de 35 años",
-      "Más de 50 años",
-      "Más de 70 años",
-    ],
-    correctIndex: 2,
-  },
-  {
-    id: "trv-2",
-    category: "Seguridad Industrial",
-    question:
-      "¿Cuál es el equipo de protección indispensable para proteger la cabeza en planta y campo?",
-    options: [
-      "Chaleco reflejante",
-      "Casco de seguridad",
-      "Guantes térmicos",
-      "Botiquín portátil",
-    ],
-    correctIndex: 1,
-  },
-  {
-    id: "trv-3",
-    category: "Lubricación & Operaciones",
-    question:
-      "¿Cuál es la función principal de un lubricante industrial de alto rendimiento en un engranaje?",
-    options: [
-      "Aumentar la fricción entre metales",
-      "Reducir fricción, desgaste y temperatura",
-      "Aumentar el peso del equipo",
-      "Pintar las piezas metálicas",
-    ],
-    correctIndex: 1,
-  },
-  {
-    id: "trv-4",
-    category: "Cultura de Equipo",
-    question:
-      "¿Qué área se encarga de velar por la Seguridad y Salud Ocupacional en la operación diaria?",
-    options: ["SYSO", "Ventas", "IT", "Logística"],
-    correctIndex: 0,
-  },
-  {
-    id: "trv-5",
-    category: "Industria & Laboratorio",
-    question:
-      "¿Qué instrumento de laboratorio permite analizar muestras con precisión milimétrica?",
-    options: [
-      "Montacargas",
-      "Microscopio",
-      "Cubeta industrial",
-      "Cadena de transmisión",
-    ],
-    correctIndex: 1,
-  },
-  {
-    id: "trv-6",
-    category: "Convivio Navideño",
-    question:
-      "En la tradición navideña guatemalteca y centroamericana, ¿a qué hora exacta se celebra el abrazo de Nochebuena?",
-    options: ["9:00 PM", "10:30 PM", "12:00 Medianoche", "6:00 AM"],
-    correctIndex: 2,
-  },
-  {
-    id: "trv-7",
-    category: "Logística & Campo",
-    question:
-      "¿Qué equipo pesado facilita el traslado y estiba segura de barriles y tarimas en bodega?",
-    options: [
-      "Termómetro digital",
-      "Montacargas",
-      "Pasaporte",
-      "Cojinete axial",
-    ],
-    correctIndex: 1,
-  },
-  {
-    id: "trv-8",
-    category: "Convivio Navideño",
-    question:
-      "¿Qué clásico platillo navideño envuelto en hoja es infaltable en el convivio de diciembre?",
-    options: ["Tamal navideño", "Ceviche frío", "Lasagna verde", "Sopa fría"],
-    correctIndex: 0,
-  },
-  {
-    id: "trv-9",
-    category: "Excelencia Operativa",
-    question:
-      "¿Qué permite el análisis predictivo de lubricantes en la industria pesada?",
-    options: [
-      "Detectar desgaste a tiempo y evitar paros no programados",
-      "Apagar la maquinaria antes de cada turno",
-      "Reemplazar completamente la energía eléctrica",
-      "Eliminar la necesidad de mantenimiento",
-    ],
-    correctIndex: 0,
-  },
-  {
-    id: "trv-10",
-    category: "Espíritu Tritech",
-    question:
-      "¿Cuál es la clave que mantiene en movimiento a todas las áreas de Grupo Tritech durante todo el año?",
-    options: [
-      "Trabajar de forma aislada",
-      "Trabajo en equipo, innovación y compromiso",
-      "Dejar todo para el último día",
-      "Evitar los nuevos retos",
-    ],
-    correctIndex: 1,
-  },
-];
-
 export function createDefaultPartyModules(): PartyModulesState {
   return {
     trivia: {
       status: "IDLE",
       currentQuestionIndex: 0,
       questionStartedAt: null,
-      durationSec: 20,
-      questions: DEFAULT_TRIVIA_QUESTIONS.map((q) => ({
-        ...q,
-        options: [...q.options] as [string, string, string, string],
-      })),
+      durationSec: DEFAULT_TRIVIA_TIME_LIMIT_SEC,
+      questions: cloneDefaultTriviaQuestions(),
+      bankVersion: TRIVIA_BANK_VERSION,
+      questionsCustomized: false,
       answersByQuestion: {},
       scores: {},
     },
@@ -280,16 +171,51 @@ export function normalizePartyModules(
     "5": Number(rawTeamScores?.["5"] ?? 0),
   };
 
+  const rawTrivia = raw.trivia;
+  const shouldUpgradeLegacyTrivia =
+    !rawTrivia?.questionsCustomized &&
+    (rawTrivia?.bankVersion ?? 1) < TRIVIA_BANK_VERSION &&
+    isLegacyDefaultTriviaBank(rawTrivia?.questions);
+
+  const normalizedTriviaQuestions: TriviaQuestion[] =
+    rawTrivia?.questions &&
+    rawTrivia.questions.length > 0 &&
+    !shouldUpgradeLegacyTrivia
+      ? rawTrivia.questions.map((q) => ({
+          ...q,
+          options: [
+            String(q.options?.[0] ?? ""),
+            String(q.options?.[1] ?? ""),
+            String(q.options?.[2] ?? ""),
+            String(q.options?.[3] ?? ""),
+          ] as [string, string, string, string],
+          correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
+          timeLimitSec: sanitizeTimeLimitSec(q.timeLimitSec),
+        }))
+      : defaults.trivia.questions;
+
+  const clampedTriviaIndex = Math.max(
+    0,
+    Math.min(
+      Math.max(0, normalizedTriviaQuestions.length - 1),
+      Number(rawTrivia?.currentQuestionIndex ?? 0) || 0
+    )
+  );
+
   return {
     trivia: {
       ...defaults.trivia,
-      ...(raw.trivia ?? {}),
-      questions:
-        raw.trivia?.questions && raw.trivia.questions.length > 0
-          ? raw.trivia.questions
-          : defaults.trivia.questions,
-      answersByQuestion: raw.trivia?.answersByQuestion ?? {},
-      scores: raw.trivia?.scores ?? {},
+      ...(rawTrivia ?? {}),
+      currentQuestionIndex: clampedTriviaIndex,
+      questions: normalizedTriviaQuestions,
+      bankVersion: shouldUpgradeLegacyTrivia
+        ? TRIVIA_BANK_VERSION
+        : rawTrivia?.bankVersion ?? TRIVIA_BANK_VERSION,
+      questionsCustomized: shouldUpgradeLegacyTrivia
+        ? false
+        : Boolean(rawTrivia?.questionsCustomized),
+      answersByQuestion: rawTrivia?.answersByQuestion ?? {},
+      scores: rawTrivia?.scores ?? {},
     },
     guessSong: {
       ...defaults.guessSong,

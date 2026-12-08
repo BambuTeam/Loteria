@@ -20,6 +20,8 @@ import {
   runRaffleAdminAction,
   runTriviaAdminAction,
   setActiveModule,
+  type TriviaAdminSubAction,
+  type TriviaQuestionPayload,
 } from "@/lib/partyModulesRepository";
 import type {
   ActiveModule,
@@ -64,15 +66,12 @@ export async function POST(request: NextRequest) {
       subAction?: string;
       questionIndex?: number;
       durationSec?: number;
-      question?:
-        | string
-        | {
-            question: string;
-            options: [string, string, string, string];
-            correctIndex: number;
-            category?: string;
-          };
+      question?: string | TriviaQuestionPayload;
       questionId?: string;
+      fromIndex?: number;
+      toIndex?: number;
+      orderedIds?: string[];
+      questions?: TriviaQuestionPayload[];
       songIndex?: number;
       teamNumber?: TeamNumber;
       delta?: number;
@@ -276,14 +275,7 @@ export async function POST(request: NextRequest) {
         }
         const state = await runTriviaAdminAction({
           gameId,
-          subAction: body.subAction as
-            | "START_QUESTION"
-            | "REVEAL_ANSWER"
-            | "SHOW_LEADERBOARD"
-            | "NEXT_QUESTION"
-            | "ADD_QUESTION"
-            | "DELETE_QUESTION"
-            | "RESET_TRIVIA",
+          subAction: body.subAction as TriviaAdminSubAction,
           questionIndex: body.questionIndex,
           durationSec: body.durationSec,
           question:
@@ -291,6 +283,10 @@ export async function POST(request: NextRequest) {
               ? body.question
               : undefined,
           questionId: body.questionId,
+          fromIndex: body.fromIndex,
+          toIndex: body.toIndex,
+          orderedIds: body.orderedIds,
+          questions: body.questions,
         });
         return NextResponse.json({ ok: true, state });
       }

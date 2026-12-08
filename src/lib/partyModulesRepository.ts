@@ -23,6 +23,13 @@ import {
   normalizePartyModules,
 } from "@/lib/partyDefaults";
 import { isMatchingSongAnswer } from "@/lib/songsManifest";
+import {
+  DEFAULT_TRIVIA_TIME_LIMIT_SEC,
+  TRIVIA_BANK_VERSION,
+  cloneDefaultTriviaQuestions,
+  sanitizeTimeLimitSec,
+  sanitizeTriviaQuestionInput,
+} from "@/lib/triviaQuestions";
 import { generateId } from "@/lib/utils";
 import type {
   ActiveModule,
@@ -204,25 +211,40 @@ export async function setActiveModule(
 // TRIVIA — Admin & Player
 // ============================================================================
 
+export type TriviaAdminSubAction =
+  | "SELECT_QUESTION"
+  | "START_QUESTION"
+  | "REVEAL_ANSWER"
+  | "SHOW_LEADERBOARD"
+  | "NEXT_QUESTION"
+  | "ADD_QUESTION"
+  | "UPDATE_QUESTION"
+  | "DELETE_QUESTION"
+  | "REORDER_QUESTIONS"
+  | "SAVE_QUESTIONS"
+  | "RESTORE_DEFAULT_QUESTIONS"
+  | "RESET_TRIVIA";
+
+export interface TriviaQuestionPayload {
+  id?: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  timeLimitSec?: number;
+  category?: string;
+}
+
 export async function runTriviaAdminAction(params: {
   gameId: string;
-  subAction:
-    | "START_QUESTION"
-    | "REVEAL_ANSWER"
-    | "SHOW_LEADERBOARD"
-    | "NEXT_QUESTION"
-    | "ADD_QUESTION"
-    | "DELETE_QUESTION"
-    | "RESET_TRIVIA";
+  subAction: TriviaAdminSubAction;
   questionIndex?: number;
   durationSec?: number;
-  question?: {
-    question: string;
-    options: [string, string, string, string];
-    correctIndex: number;
-    category?: string;
-  };
+  question?: TriviaQuestionPayload;
   questionId?: string;
+  fromIndex?: number;
+  toIndex?: number;
+  orderedIds?: string[];
+  questions?: TriviaQuestionPayload[];
 }): Promise<GameStateResponse> {
   const { cleanId, pk, meta } = await loadMetadataAndPlayers(params.gameId);
   const modules = normalizePartyModules(meta.modules);
@@ -230,12 +252,33 @@ export async function runTriviaAdminAction(params: {
   const now = Date.now();
 
   switch (params.subAction) {
+    case "SELECT_QUESTION": {
+      if (trivia.questions.length === 0) {
+        throw new Error("No hay preguntas configuradas en Trivia.");
+      }
+      const idx =
+        typeof params.questionIndex === "number"
+          ? Math.max(
+              0,
+              Math.min(trivia.questions.length - 1, Math.floor(params.questionIndex))
+            )
+          : trivia.currentQuestionIndex;
+      const targetQ = trivia.questions[idx];
+      trivia.currentQuestionIndex = idx;
+      trivia.status = "IDLE";
+      trivia.questionStartedAt = null;
+      trivia.durationSec = sanitizeTimeLimitSec(
+        targetQ?.timeLimitSec ?? trivia.durationSec
+      );
+      break;
+    }
+
     case "START_QUESTION": {
       const idx =
         typeof params.questionIndex === "number"
           ? Math.max(
               0,
-              Math.min(trivia.questions.length - 1, params.questionIndex)
+              Math.min(trivia.questions.length - 1, Math.floor(params.questionIndex))
             )
           : trivia.currentQuestionIndex;
       const targetQ = trivia.questions[idx];
@@ -253,6 +296,10 @@ export async function runTriviaAdminAction(params: {
         params.durationSec <= 90
       ) {
         trivia.durationSec = Math.floor(params.durationSec);
+      } else {
+        trivia.durationSec = sanitizeTimeLimitSec(
+          targetQ.timeLimitSec ?? trivia.durationSec
+        );
       }
       trivia.answersByQuestion = nextAnswers;
       break;
@@ -273,37 +320,61 @@ export async function runTriviaAdminAction(params: {
         trivia.currentQuestionIndex + 1 < trivia.questions.length
           ? trivia.currentQuestionIndex + 1
           : 0;
+      const nextQ = trivia.questions[nextIdx];
       trivia.currentQuestionIndex = nextIdx;
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
+      trivia.durationSec = sanitizeTimeLimitSec(
+        nextQ?.timeLimitSec ?? trivia.durationSec
+      );
       break;
     }
 
     case "ADD_QUESTION": {
       const q = params.question;
-      if (
-        !q ||
-        !q.question.trim() ||
-        !Array.isArray(q.options) ||
-        q.options.length !== 4 ||
-        q.options.some((opt) => !String(opt).trim())
-      ) {
+      if (!q) {
         throw new Error("La pregunta y las 4 opciones son obligatorias.");
       }
-      const correctIndex = Math.max(0, Math.min(3, Math.floor(q.correctIndex)));
-      const created: TriviaQuestion = {
+      const created = sanitizeTriviaQuestionInput({
         id: generateId("trv"),
-        question: q.question.trim().slice(0, 220),
-        options: q.options.map((o) => String(o).trim().slice(0, 120)) as [
-          string,
-          string,
-          string,
-          string,
-        ],
-        correctIndex,
-        category: q.category?.trim().slice(0, 48) || "General",
-      };
+        question: q.question,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        timeLimitSec: q.timeLimitSec,
+        category: q.category,
+      });
       trivia.questions = [...trivia.questions, created];
+      trivia.questionsCustomized = true;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
+      break;
+    }
+
+    case "UPDATE_QUESTION": {
+      const q = params.question;
+      const targetId = (params.questionId ?? q?.id ?? "").trim();
+      if (!targetId || !q) {
+        throw new Error("questionId y los datos de la pregunta son obligatorios.");
+      }
+      const existingIdx = trivia.questions.findIndex((item) => item.id === targetId);
+      if (existingIdx < 0) {
+        throw new Error("La pregunta que intentas editar no existe.");
+      }
+      const updated = sanitizeTriviaQuestionInput({
+        id: targetId,
+        question: q.question,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        timeLimitSec: q.timeLimitSec,
+        category: q.category,
+      });
+      const nextQuestions = [...trivia.questions];
+      nextQuestions[existingIdx] = updated;
+      trivia.questions = nextQuestions;
+      if (existingIdx === trivia.currentQuestionIndex && trivia.status === "IDLE") {
+        trivia.durationSec = sanitizeTimeLimitSec(updated.timeLimitSec);
+      }
+      trivia.questionsCustomized = true;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
       break;
     }
 
@@ -314,12 +385,131 @@ export async function runTriviaAdminAction(params: {
       if (trivia.questions.length <= 1) {
         throw new Error("Debe quedar al menos una pregunta en el banco.");
       }
-      trivia.questions = trivia.questions.filter(
+      const currentActiveId = trivia.questions[trivia.currentQuestionIndex]?.id;
+      const nextQuestions = trivia.questions.filter(
         (q) => q.id !== params.questionId
       );
-      if (trivia.currentQuestionIndex >= trivia.questions.length) {
-        trivia.currentQuestionIndex = Math.max(0, trivia.questions.length - 1);
+      if (nextQuestions.length === trivia.questions.length) {
+        throw new Error("Pregunta no encontrada en el banco.");
       }
+
+      const nextAnswers = { ...trivia.answersByQuestion };
+      delete nextAnswers[params.questionId];
+      trivia.answersByQuestion = nextAnswers;
+      trivia.questions = nextQuestions;
+
+      const preservedIdx = currentActiveId
+        ? nextQuestions.findIndex((q) => q.id === currentActiveId)
+        : -1;
+      if (preservedIdx >= 0) {
+        trivia.currentQuestionIndex = preservedIdx;
+      } else {
+        trivia.currentQuestionIndex = Math.max(
+          0,
+          Math.min(trivia.currentQuestionIndex, nextQuestions.length - 1)
+        );
+        if (trivia.status === "QUESTION" || trivia.status === "REVEAL") {
+          trivia.status = "IDLE";
+          trivia.questionStartedAt = null;
+        }
+      }
+      trivia.questionsCustomized = true;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
+      break;
+    }
+
+    case "REORDER_QUESTIONS": {
+      const currentActiveId = trivia.questions[trivia.currentQuestionIndex]?.id;
+      let reordered: TriviaQuestion[] = [...trivia.questions];
+
+      if (
+        Array.isArray(params.orderedIds) &&
+        params.orderedIds.length > 0
+      ) {
+        const byId = new Map(reordered.map((q) => [q.id, q]));
+        const seen = new Set<string>();
+        const next: TriviaQuestion[] = [];
+        for (const id of params.orderedIds) {
+          const item = byId.get(id);
+          if (item && !seen.has(id)) {
+            next.push(item);
+            seen.add(id);
+          }
+        }
+        for (const item of reordered) {
+          if (!seen.has(item.id)) next.push(item);
+        }
+        reordered = next;
+      } else if (
+        typeof params.fromIndex === "number" &&
+        typeof params.toIndex === "number"
+      ) {
+        const from = Math.floor(params.fromIndex);
+        const to = Math.floor(params.toIndex);
+        if (
+          from < 0 ||
+          from >= reordered.length ||
+          to < 0 ||
+          to >= reordered.length
+        ) {
+          throw new Error("Índices de reordenamiento fuera de rango.");
+        }
+        if (from !== to) {
+          const [moved] = reordered.splice(from, 1);
+          reordered.splice(to, 0, moved);
+        }
+      } else {
+        throw new Error(
+          "Se requiere fromIndex/toIndex u orderedIds para reordenar preguntas."
+        );
+      }
+
+      trivia.questions = reordered;
+      if (currentActiveId) {
+        const newIdx = reordered.findIndex((q) => q.id === currentActiveId);
+        if (newIdx >= 0) trivia.currentQuestionIndex = newIdx;
+      }
+      trivia.questionsCustomized = true;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
+      break;
+    }
+
+    case "SAVE_QUESTIONS": {
+      if (!Array.isArray(params.questions) || params.questions.length === 0) {
+        throw new Error("Debes enviar al menos una pregunta válida.");
+      }
+      if (params.questions.length > 50) {
+        throw new Error("El máximo permitido son 50 preguntas por banco.");
+      }
+      const sanitized = params.questions.map((item) =>
+        sanitizeTriviaQuestionInput({
+          id: item.id?.trim() || generateId("trv"),
+          question: item.question,
+          options: item.options,
+          correctIndex: item.correctIndex,
+          timeLimitSec: item.timeLimitSec,
+          category: item.category,
+        })
+      );
+      trivia.questions = sanitized;
+      trivia.currentQuestionIndex = Math.max(
+        0,
+        Math.min(trivia.currentQuestionIndex, sanitized.length - 1)
+      );
+      trivia.questionsCustomized = true;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
+      break;
+    }
+
+    case "RESTORE_DEFAULT_QUESTIONS": {
+      trivia.questions = cloneDefaultTriviaQuestions();
+      trivia.currentQuestionIndex = 0;
+      trivia.status = "IDLE";
+      trivia.questionStartedAt = null;
+      trivia.durationSec = DEFAULT_TRIVIA_TIME_LIMIT_SEC;
+      trivia.answersByQuestion = {};
+      trivia.questionsCustomized = false;
+      trivia.bankVersion = TRIVIA_BANK_VERSION;
       break;
     }
 
@@ -327,6 +517,9 @@ export async function runTriviaAdminAction(params: {
       trivia.status = "IDLE";
       trivia.currentQuestionIndex = 0;
       trivia.questionStartedAt = null;
+      trivia.durationSec = sanitizeTimeLimitSec(
+        trivia.questions[0]?.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC
+      );
       trivia.answersByQuestion = {};
       trivia.scores = {};
       break;
