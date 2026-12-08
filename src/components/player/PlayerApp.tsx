@@ -10,6 +10,7 @@ import { PlayerBoard } from "@/components/player/PlayerBoard";
 import { QrGateScreen } from "@/components/player/QrGateScreen";
 import { usePlayerSession } from "@/hooks/usePlayerSession";
 import { useGamePolling } from "@/hooks/useRoomState";
+import { unlockSynchronizedAudio } from "@/hooks/useSynchronizedSongPlayer";
 import { loadPlayerSessionLocal } from "@/lib/cartonGenerator";
 import type { AssetsCatalogPayload } from "@/types/game";
 
@@ -241,7 +242,10 @@ export function PlayerApp({ initialAssets }: PlayerAppProps) {
       department={department}
       onPlayerNameChange={setPlayerName}
       onDepartmentChange={setDepartment}
-      onSubmit={register}
+      onSubmit={async (name, dept) => {
+        unlockSynchronizedAudio();
+        return register(name, dept);
+      }}
       isSubmitting={isRegistering}
       joinError={joinError}
       notice={sessionClosedNotice}

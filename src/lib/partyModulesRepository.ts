@@ -22,12 +22,14 @@ import {
   normalizeActiveModule,
   normalizePartyModules,
 } from "@/lib/partyDefaults";
+import { isMatchingSongAnswer } from "@/lib/songsManifest";
 import { generateId } from "@/lib/utils";
 import type {
   ActiveModule,
   GameMetadataItem,
   GameStateResponse,
   GuessSongBuzzEntry,
+  GuessSongItem,
   HistoricalWinnerItem,
   PartyModulesState,
   PlayerItem,
@@ -185,6 +187,14 @@ export async function setActiveModule(
   }
   const { cleanId, pk, meta } = await loadMetadataAndPlayers(gameId);
   const modules = normalizePartyModules(meta.modules);
+  if (activeModule !== "GUESS_SONG" && modules.guessSong.audioCueSongId) {
+    modules.guessSong = {
+      ...modules.guessSong,
+      audioCueSongId: null,
+      audioCueAtMs: null,
+      audioStoppedAtMs: Date.now(),
+    };
+  }
   await persistMetadataModules({ pk, meta, activeModule, modules });
   return getGameState(cleanId);
 }
@@ -490,6 +500,8 @@ export async function runGuessSongAdminAction(params: {
     | "REVEAL_SONG"
     | "MARK_CORRECT"
     | "PASS_TURN"
+    | "PLAY_AUDIO_CUE"
+    | "STOP_AUDIO_CUE"
     | "ADJUST_TEAM_SCORE"
     | "RESET_SCORES";
   songIndex?: number;
@@ -514,6 +526,12 @@ export async function runGuessSongAdminAction(params: {
       guessSong.currentSongIndex = idx;
       guessSong.status = "WAITING";
       guessSong.openedAt = null;
+      guessSong.revealedSongId = null;
+      guessSong.revealedAtMs = null;
+      guessSong.audioCueSongId = null;
+      guessSong.audioCueAtMs = null;
+      guessSong.audioStoppedAtMs = now;
+      guessSong.lastWrittenGuess = null;
       guessSong.buzzQueue = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
@@ -530,6 +548,12 @@ export async function runGuessSongAdminAction(params: {
       }
       guessSong.status = "OPEN";
       guessSong.openedAt = now;
+      guessSong.revealedSongId = null;
+      guessSong.revealedAtMs = null;
+      guessSong.audioCueSongId = null;
+      guessSong.audioCueAtMs = null;
+      guessSong.audioStoppedAtMs = now;
+      guessSong.lastWrittenGuess = null;
       guessSong.buzzQueue = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
@@ -537,7 +561,14 @@ export async function runGuessSongAdminAction(params: {
     }
 
     case "REVEAL_SONG": {
+      const currentSong = guessSong.songs[guessSong.currentSongIndex];
       guessSong.status = "REVEALED";
+      if (currentSong) {
+        guessSong.revealedSongId = currentSong.id;
+        guessSong.revealedAtMs = now;
+        guessSong.audioCueSongId = currentSong.id;
+        guessSong.audioCueAtMs = now;
+      }
       break;
     }
 
@@ -554,6 +585,13 @@ export async function runGuessSongAdminAction(params: {
       guessSong.teamScores[key] = (guessSong.teamScores[key] ?? 0) + bonus;
       guessSong.winnerTeam = winningTeam;
       guessSong.status = "REVEALED";
+      const currentSong = guessSong.songs[guessSong.currentSongIndex];
+      if (currentSong) {
+        guessSong.revealedSongId = currentSong.id;
+        guessSong.revealedAtMs = now;
+        guessSong.audioCueSongId = currentSong.id;
+        guessSong.audioCueAtMs = now;
+      }
       break;
     }
 
@@ -565,6 +603,7 @@ export async function runGuessSongAdminAction(params: {
         dismissedSet.add(removed.teamNumber);
       }
       guessSong.dismissedTeams = Array.from(dismissedSet);
+      guessSong.lastWrittenGuess = null;
 
       if (rest.length > 0) {
         const baseTs = rest[0].timestampMs;
@@ -575,6 +614,26 @@ export async function runGuessSongAdminAction(params: {
       } else {
         guessSong.buzzQueue = [];
       }
+      break;
+    }
+
+    case "PLAY_AUDIO_CUE": {
+      const totalSongs = guessSong.songs.length;
+      const idx =
+        typeof params.songIndex === "number"
+          ? Math.max(0, Math.min(totalSongs - 1, Math.floor(params.songIndex)))
+          : guessSong.currentSongIndex;
+      const targetSong = guessSong.songs[idx];
+      if (!targetSong) throw new Error("Canción no encontrada.");
+      guessSong.audioCueSongId = targetSong.id;
+      guessSong.audioCueAtMs = now;
+      break;
+    }
+
+    case "STOP_AUDIO_CUE": {
+      guessSong.audioCueSongId = null;
+      guessSong.audioCueAtMs = null;
+      guessSong.audioStoppedAtMs = now;
       break;
     }
 
@@ -595,6 +654,12 @@ export async function runGuessSongAdminAction(params: {
       guessSong.status = "WAITING";
       guessSong.currentSongIndex = 0;
       guessSong.openedAt = null;
+      guessSong.revealedSongId = null;
+      guessSong.revealedAtMs = null;
+      guessSong.audioCueSongId = null;
+      guessSong.audioCueAtMs = null;
+      guessSong.audioStoppedAtMs = now;
+      guessSong.lastWrittenGuess = null;
       guessSong.buzzQueue = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
@@ -606,6 +671,91 @@ export async function runGuessSongAdminAction(params: {
   modules.guessSong = guessSong;
   await persistMetadataModules({ pk, meta, modules });
   return getGameState(cleanId);
+}
+
+/**
+ * POST /api/game/guess-song:
+ * Validates a written song title submitted by the team currently holding the floor
+ * (`buzzQueue[0].teamNumber === player.teamNumber`).
+ * On match: awards +100 pts to the team, reveals the song, and triggers synced chorus playback.
+ */
+export async function submitWrittenSongGuess(params: {
+  gameId: string;
+  playerId: string;
+  answer: string;
+}): Promise<{
+  matched: boolean;
+  song?: GuessSongItem;
+  state: GameStateResponse;
+}> {
+  const { cleanId, pk, meta, player } = await loadMetadataAndPlayer(
+    params.gameId,
+    params.playerId
+  );
+
+  const cleanAnswer = params.answer.trim().slice(0, 120);
+  if (!cleanAnswer) {
+    throw new Error("Escribe el nombre de la canción antes de enviar.");
+  }
+
+  const modules = normalizePartyModules(meta.modules);
+  const guessSong = {
+    ...modules.guessSong,
+    teamScores: { ...modules.guessSong.teamScores },
+  };
+
+  if (normalizeActiveModule(meta.activeModule) !== "GUESS_SONG") {
+    throw new Error("El juego Adivina la Canción no está activo.");
+  }
+  if (guessSong.status !== "OPEN") {
+    throw new Error("Esta ronda ya no está recibiendo respuestas.");
+  }
+
+  const activeSpeaker = guessSong.buzzQueue[0];
+  if (!activeSpeaker || !player.teamNumber) {
+    throw new Error("Primero pide la palabra para responder.");
+  }
+  if (activeSpeaker.teamNumber !== player.teamNumber) {
+    throw new Error(
+      `En este momento tiene la palabra el Equipo #${activeSpeaker.teamNumber}.`
+    );
+  }
+
+  const currentSong = guessSong.songs[guessSong.currentSongIndex];
+  if (!currentSong) {
+    throw new Error("No hay una canción activa seleccionada.");
+  }
+
+  const now = Date.now();
+  const matched = isMatchingSongAnswer(cleanAnswer, currentSong);
+
+  guessSong.lastWrittenGuess = {
+    playerId: player.playerId,
+    playerName: player.playerName,
+    teamNumber: player.teamNumber,
+    text: cleanAnswer,
+    matched,
+    atMs: now,
+  };
+
+  if (matched) {
+    const key = String(player.teamNumber) as "1" | "2" | "3" | "4" | "5";
+    guessSong.teamScores[key] = (guessSong.teamScores[key] ?? 0) + 100;
+    guessSong.winnerTeam = player.teamNumber;
+    guessSong.status = "REVEALED";
+    guessSong.revealedSongId = currentSong.id;
+    guessSong.revealedAtMs = now;
+    guessSong.audioCueSongId = currentSong.id;
+    guessSong.audioCueAtMs = now;
+  }
+
+  modules.guessSong = guessSong;
+  await persistMetadataModules({ pk, meta, modules });
+  return {
+    matched,
+    song: matched ? currentSong : undefined,
+    state: await getGameState(cleanId),
+  };
 }
 
 /**

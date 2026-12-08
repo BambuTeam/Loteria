@@ -11,13 +11,20 @@ import {
   Loader2,
   Lock,
   Music,
+  Send,
   Sparkles,
   Ticket,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { ConnectionBadge, type PollingStatus } from "@/components/ConnectionBadge";
+import {
+  unlockSynchronizedAudio,
+  useSynchronizedSongPlayer,
+} from "@/hooks/useSynchronizedSongPlayer";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { TEAM_THEMES } from "@/lib/partyDefaults";
 import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
@@ -120,6 +127,7 @@ export function PartyModulePlayerView({
   };
 
   const callBuzzSongApi = async () => {
+    unlockSynchronizedAudio();
     setLocalError(null);
     setSubmitting(true);
     try {
@@ -146,6 +154,43 @@ export function PartyModulePlayerView({
         err instanceof Error ? err.message : "Error de conexión. Intenta de nuevo."
       );
       return false;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const callWrittenSongGuessApi = async (
+    answer: string
+  ): Promise<{ ok: boolean; matched: boolean }> => {
+    unlockSynchronizedAudio();
+    setLocalError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/game/guess-song", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: session.gameId,
+          playerId: session.playerId,
+          answer,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        matched?: boolean;
+        error?: string;
+        state?: GameStateResponse;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || "No se pudo validar tu respuesta.");
+      }
+      if (json.state) onSyncState(json.state);
+      return { ok: true, matched: Boolean(json.matched) };
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Error de conexión. Intenta de nuevo."
+      );
+      return { ok: false, matched: false };
     } finally {
       setSubmitting(false);
     }
@@ -270,6 +315,7 @@ export function PartyModulePlayerView({
             modules={modules}
             submitting={submitting}
             onBuzzSong={callBuzzSongApi}
+            onSubmitWrittenGuess={callWrittenSongGuessApi}
           />
         )}
 
@@ -545,8 +591,38 @@ function TriviaPlayerControl({
   );
 }
 
+function MobileEqualizer({ active }: { active: boolean }) {
+  const heights = [
+    ["30%", "95%", "45%", "80%", "30%"],
+    ["65%", "25%", "100%", "40%", "65%"],
+    ["40%", "85%", "30%", "100%", "40%"],
+    ["80%", "35%", "75%", "25%", "80%"],
+  ];
+
+  return (
+    <span className="inline-flex h-3.5 items-end gap-[2px]" aria-hidden="true">
+      {heights.map((seq, idx) => (
+        <motion.span
+          key={idx}
+          animate={active ? { height: seq } : { height: "25%" }}
+          transition={
+            active
+              ? {
+                  duration: 0.7 + idx * 0.1,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+                }
+              : { duration: 0.2 }
+          }
+          className="w-[2.5px] rounded-full bg-[#1D4ED8]"
+        />
+      ))}
+    </span>
+  );
+}
+
 // ============================================================================
-// 2. ADIVINA LA CANCIÓN PLAYER (Insignia Equipo #X + Botón Pedir la Palabra)
+// 2. ADIVINA LA CANCIÓN PLAYER (Insignia Equipo #X + Pedir Palabra + Escrito + Audio)
 // ============================================================================
 
 function GuessSongPlayerControl({
@@ -554,20 +630,43 @@ function GuessSongPlayerControl({
   modules,
   submitting,
   onBuzzSong,
+  onSubmitWrittenGuess,
 }: {
   teamNumber?: TeamNumber;
   modules: PartyModulesState;
   submitting: boolean;
   onBuzzSong: () => Promise<boolean>;
+  onSubmitWrittenGuess: (
+    answer: string
+  ) => Promise<{ ok: boolean; matched: boolean }>;
 }) {
   const { guessSong } = modules;
   const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
   const [buzzedLocally, setBuzzedLocally] = useState(false);
+  const [writtenAnswer, setWrittenAnswer] = useState("");
+  const [writtenFeedback, setWrittenFeedback] = useState<string | null>(null);
   const celebratedWinRef = useRef<string | null>(null);
 
   useEffect(() => {
     setBuzzedLocally(false);
+    setWrittenAnswer("");
+    setWrittenFeedback(null);
   }, [guessSong.currentSongIndex, guessSong.openedAt, guessSong.status]);
+
+  const effectiveAudioSongId =
+    guessSong.audioCueSongId ??
+    (guessSong.status === "REVEALED" ? guessSong.revealedSongId : null);
+  const effectiveAudioTriggerAtMs =
+    guessSong.audioCueAtMs ??
+    (guessSong.status === "REVEALED" ? guessSong.revealedAtMs : null);
+
+  const syncedAudio = useSynchronizedSongPlayer({
+    active: true,
+    songId: effectiveAudioSongId,
+    triggerAtMs: effectiveAudioTriggerAtMs,
+    stoppedAtMs: guessSong.audioStoppedAtMs,
+    maxDurationMs: 20_000,
+  });
 
   const theme = teamNumber ? TEAM_THEMES[teamNumber] : null;
   const myTeamScore = teamNumber
@@ -583,21 +682,34 @@ function GuessSongPlayerControl({
   const isDismissed = Boolean(
     teamNumber && guessSong.dismissedTeams.includes(teamNumber)
   );
-  const isMyTeamFloor =
-    guessSong.status === "OPEN" && myPosition === 1;
+  const isMyTeamFloor = guessSong.status === "OPEN" && myPosition === 1;
   const isMyTeamWinner =
     guessSong.status === "REVEALED" &&
     Boolean(teamNumber && guessSong.winnerTeam === teamNumber);
 
   useEffect(() => {
-    const winKey = `${currentSong?.id ?? ""}-${teamNumber ?? ""}`;
+    const winKey = `${currentSong?.id ?? ""}-${teamNumber ?? ""}-${guessSong.revealedAtMs ?? ""}`;
     if (isMyTeamWinner && celebratedWinRef.current !== winKey) {
       celebratedWinRef.current = winKey;
       fireWinnerConfetti("mobile");
       playWinnerFanfare(true);
       triggerHaptic([60, 40, 100]);
     }
-  }, [isMyTeamWinner, currentSong?.id, teamNumber]);
+  }, [isMyTeamWinner, currentSong?.id, teamNumber, guessSong.revealedAtMs]);
+
+  const handleWrittenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = writtenAnswer.trim();
+    if (!trimmed || submitting) return;
+    setWrittenFeedback(null);
+    if (typeof navigator !== "undefined") navigator.vibrate?.(25);
+    const res = await onSubmitWrittenGuess(trimmed);
+    if (res.ok && !res.matched) {
+      setWrittenFeedback(
+        "No coincide exactamente. ¡Dila en voz alta o intenta escribirla distinto!"
+      );
+    }
+  };
 
   const isButtonDisabled =
     !teamNumber ||
@@ -643,6 +755,51 @@ function GuessSongPlayerControl({
         </div>
       )}
 
+      {/* Synchronized Audio Bar when Admin Plays Chorus Manually Before Reveal */}
+      {guessSong.status !== "REVEALED" &&
+        (syncedAudio.isPlaying || syncedAudio.needsUserTap) && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-blue-200 bg-white px-3.5 py-2.5 shadow-soft">
+            <div className="flex items-center gap-2">
+              <MobileEqualizer
+                active={syncedAudio.isPlaying && !syncedAudio.isMuted}
+              />
+              <span className="font-display text-xs font-bold text-[#022C70]">
+                {syncedAudio.needsUserTap
+                  ? "Coro listo para sonar"
+                  : syncedAudio.isMuted
+                    ? "Coro silenciado"
+                    : "Sonando coro sincronizado"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={
+                syncedAudio.needsUserTap
+                  ? syncedAudio.retryPlay
+                  : syncedAudio.toggleMute
+              }
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+            >
+              {syncedAudio.needsUserTap ? (
+                <>
+                  <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  Reproducir
+                </>
+              ) : syncedAudio.isMuted ? (
+                <>
+                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  Activar
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  Mute
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
       {/* Main Song & Giant Tactile "Pedir la Palabra" Card */}
       <div className="flex flex-col items-center rounded-3xl border border-slate-200 bg-white px-5 py-6 text-center shadow-card">
         {currentSong && (
@@ -669,12 +826,54 @@ function GuessSongPlayerControl({
                 : "border-slate-200 bg-[#F8FAFC]"
             )}
           >
-            {isMyTeamWinner && (
-              <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 font-display text-[11px] font-extrabold uppercase text-white">
-                <Trophy className="h-3.5 w-3.5" />
-                ¡+100 pts para tu equipo!
-              </span>
-            )}
+            <div className="mb-2 flex flex-wrap items-center justify-center gap-2">
+              {guessSong.winnerTeam && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-display text-[11px] font-extrabold uppercase text-white",
+                    TEAM_THEMES[guessSong.winnerTeam].solidBg
+                  )}
+                >
+                  <Trophy className="h-3.5 w-3.5" />
+                  {isMyTeamWinner
+                    ? "¡+100 pts para tu equipo!"
+                    : `+100 pts · Equipo #${guessSong.winnerTeam}`}
+                </span>
+              )}
+
+              {(syncedAudio.isPlaying || syncedAudio.needsUserTap) && (
+                <button
+                  type="button"
+                  onClick={
+                    syncedAudio.needsUserTap
+                      ? syncedAudio.retryPlay
+                      : syncedAudio.toggleMute
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 shadow-sm"
+                >
+                  {syncedAudio.isPlaying && (
+                    <MobileEqualizer active={!syncedAudio.isMuted} />
+                  )}
+                  {syncedAudio.needsUserTap ? (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      Escuchar coro
+                    </>
+                  ) : syncedAudio.isMuted ? (
+                    <>
+                      <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                      Unmute
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      Mute
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
               Canción revelada
             </p>
@@ -694,13 +893,14 @@ function GuessSongPlayerControl({
               whileTap={isButtonDisabled ? undefined : { scale: 0.93 }}
               onClick={async () => {
                 if (isButtonDisabled) return;
+                unlockSynchronizedAudio();
                 if (typeof navigator !== "undefined") navigator.vibrate?.(40);
                 setBuzzedLocally(true);
                 const ok = await onBuzzSong();
                 if (!ok) setBuzzedLocally(false);
               }}
               className={cn(
-                "relative flex h-52 w-52 flex-col items-center justify-center rounded-full border-8 px-4 font-display shadow-2xl transition-all",
+                "relative flex h-48 w-48 flex-col items-center justify-center rounded-full border-8 px-4 font-display shadow-2xl transition-all",
                 !teamNumber || guessSong.status === "WAITING"
                   ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
                   : isDismissed
@@ -754,7 +954,7 @@ function GuessSongPlayerControl({
               )}
             </motion.button>
 
-            {/* Clear Status Feedback Below Button */}
+            {/* Clear Status Feedback + Optional Written Answer Form When Holding Floor */}
             <div className="mt-5 min-h-[3rem] w-full">
               {!teamNumber ? (
                 <p className="text-xs font-medium text-slate-500">
@@ -765,10 +965,45 @@ function GuessSongPlayerControl({
                   Espera a que el animador abra el micrófono para esta canción.
                 </p>
               ) : isMyTeamFloor ? (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5">
-                  <p className="font-display text-sm font-extrabold text-emerald-800">
-                    ¡Tu equipo tiene la palabra! Dila en voz alta
-                  </p>
+                <div className="space-y-3 text-left">
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-center">
+                    <p className="font-display text-sm font-extrabold text-emerald-800">
+                      ¡Tu equipo tiene la palabra! Dila en voz alta
+                    </p>
+                  </div>
+
+                  {/* Optional Quick Written Validation Form */}
+                  <form
+                    onSubmit={handleWrittenSubmit}
+                    className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3"
+                  >
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      O escríbela para validación automática:
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="text"
+                        value={writtenAnswer}
+                        onChange={(e) => setWrittenAnswer(e.target.value)}
+                        placeholder="Escribe el nombre de la canción"
+                        autoComplete="off"
+                        className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submitting || !writtenAnswer.trim()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#022C70] px-3.5 py-2 font-display text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        Enviar Respuesta
+                      </button>
+                    </div>
+                    {writtenFeedback && (
+                      <p className="mt-2 text-xs font-medium text-amber-800">
+                        {writtenFeedback}
+                      </p>
+                    )}
+                  </form>
                 </div>
               ) : myPosition !== null ? (
                 <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-2.5">

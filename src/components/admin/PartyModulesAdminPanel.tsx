@@ -17,9 +17,11 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Square,
   Trash2,
   Trophy,
   Users,
+  Volume2,
   X,
 } from "lucide-react";
 import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
@@ -878,9 +880,14 @@ function GuessSongAdminSection({
               </div>
 
               <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-3">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                  Respuesta secreta
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                    Respuesta secreta
+                  </p>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                    {currentSong.audioUrl}
+                  </span>
+                </div>
                 <p className="mt-0.5 font-display text-lg font-extrabold tracking-[-0.02em] text-slate-900">
                   {currentSong.title}
                 </p>
@@ -921,6 +928,39 @@ function GuessSongAdminSection({
                 <Eye className="h-4 w-4" />
                 Revelar Canción en Proyector
               </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "PLAY_AUDIO_CUE",
+                    songIndex: guessSong.currentSongIndex,
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 font-display text-xs font-bold text-[#022C70] transition hover:bg-blue-100 disabled:opacity-50"
+              >
+                <Volume2 className="h-4 w-4 text-[#1D4ED8]" />
+                Probar / Reproducir Coro en Todos
+              </button>
+
+              {guessSong.audioCueSongId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    onAdminAction({
+                      action: "GUESS_SONG_ACTION",
+                      subAction: "STOP_AUDIO_CUE",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 font-display text-xs font-bold text-[#C8102E] transition hover:bg-red-100 disabled:opacity-50"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  Detener audio
+                </button>
+              )}
 
               {guessSong.status === "REVEALED" &&
                 guessSong.currentSongIndex < guessSong.songs.length - 1 && (
@@ -1016,6 +1056,17 @@ function GuessSongAdminSection({
                   <p className="text-xs font-medium text-slate-600">
                     {activeSpeaker.department}
                   </p>
+                  {guessSong.lastWrittenGuess &&
+                    guessSong.lastWrittenGuess.teamNumber ===
+                      activeSpeaker.teamNumber &&
+                    !guessSong.lastWrittenGuess.matched && (
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-700">
+                        Escribió:{" "}
+                        <strong className="text-slate-900">
+                          &ldquo;{guessSong.lastWrittenGuess.text}&rdquo;
+                        </strong>
+                      </p>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -1033,7 +1084,7 @@ function GuessSongAdminSection({
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-display text-xs font-bold text-white shadow-soft transition hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4 stroke-[3]" />
-                    Correcto (+100 pts Equipo #{activeSpeaker.teamNumber})
+                    ¡Correcto! (+100 pts Equipo #{activeSpeaker.teamNumber})
                   </button>
 
                   <button

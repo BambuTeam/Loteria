@@ -13,7 +13,10 @@ import {
   Sparkles,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
+import { useSynchronizedSongPlayer } from "@/hooks/useSynchronizedSongPlayer";
 import { fireWinnerConfetti } from "@/lib/confetti";
 import { TEAM_NUMBERS, TEAM_THEMES } from "@/lib/partyDefaults";
 import { playRouletteTick, playWinnerFanfare } from "@/lib/sound";
@@ -352,6 +355,45 @@ function TriviaProjectorView({
   );
 }
 
+function AnimatedEqualizer({
+  active,
+  barClassName = "bg-[#1D4ED8]",
+}: {
+  active: boolean;
+  barClassName?: string;
+}) {
+  const heights = [
+    ["30%", "95%", "45%", "80%", "30%"],
+    ["65%", "25%", "100%", "40%", "65%"],
+    ["40%", "85%", "30%", "100%", "40%"],
+    ["80%", "35%", "75%", "25%", "80%"],
+  ];
+
+  return (
+    <span
+      className="inline-flex h-4 items-end gap-[2.5px]"
+      aria-hidden="true"
+    >
+      {heights.map((seq, idx) => (
+        <motion.span
+          key={idx}
+          animate={active ? { height: seq } : { height: "25%" }}
+          transition={
+            active
+              ? {
+                  duration: 0.72 + idx * 0.1,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+                }
+              : { duration: 0.2 }
+          }
+          className={cn("w-[3px] rounded-full", barClassName)}
+        />
+      ))}
+    </span>
+  );
+}
+
 // ============================================================================
 // 2. ADIVINA LA CANCIÓN PROJECTOR (Emojis Gigantes + Marcador 5 Equipos + Turno)
 // ============================================================================
@@ -371,6 +413,22 @@ function GuessSongProjectorView({
   const nextInQueue = guessSong.buzzQueue.slice(1, 4);
   const celebratedSongRef = useRef<string | null>(null);
 
+  const effectiveAudioSongId =
+    guessSong.audioCueSongId ??
+    (guessSong.status === "REVEALED" ? guessSong.revealedSongId : null);
+  const effectiveAudioTriggerAtMs =
+    guessSong.audioCueAtMs ??
+    (guessSong.status === "REVEALED" ? guessSong.revealedAtMs : null);
+
+  const syncedAudio = useSynchronizedSongPlayer({
+    active: true,
+    songId: effectiveAudioSongId,
+    triggerAtMs: effectiveAudioTriggerAtMs,
+    stoppedAtMs: guessSong.audioStoppedAtMs,
+    maxDurationMs: 20_000,
+    externalMuted: !soundEnabled,
+  });
+
   const memberCounts = useMemo(() => {
     const map: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     for (const p of players) {
@@ -383,7 +441,7 @@ function GuessSongProjectorView({
 
   // Trigger subtle celebration when a team wins +100 pts and song is revealed
   useEffect(() => {
-    const key = `${currentSong?.id ?? ""}-${guessSong.winnerTeam ?? ""}`;
+    const key = `${currentSong?.id ?? ""}-${guessSong.winnerTeam ?? ""}-${guessSong.revealedAtMs ?? ""}`;
     if (
       guessSong.status === "REVEALED" &&
       guessSong.winnerTeam &&
@@ -393,7 +451,13 @@ function GuessSongProjectorView({
       fireWinnerConfetti("projector");
       if (soundEnabled) playWinnerFanfare(true);
     }
-  }, [guessSong.status, guessSong.winnerTeam, currentSong?.id, soundEnabled]);
+  }, [
+    guessSong.status,
+    guessSong.winnerTeam,
+    guessSong.revealedAtMs,
+    currentSong?.id,
+    soundEnabled,
+  ]);
 
   return (
     <div className="relative z-10 flex w-full max-w-5xl flex-col items-center justify-between gap-5">
@@ -497,18 +561,59 @@ function GuessSongProjectorView({
               transition={{ type: "spring", stiffness: 280, damping: 24 }}
               className="mt-7 rounded-2xl border-2 border-[#D4AF37]/70 bg-white px-6 py-5 shadow-card"
             >
-              {guessSong.winnerTeam && (
-                <span
-                  className={cn(
-                    "mb-2 inline-flex items-center gap-1.5 rounded-full px-4 py-1 font-display text-xs font-extrabold uppercase tracking-[0.12em] text-white",
-                    TEAM_THEMES[guessSong.winnerTeam].solidBg
-                  )}
-                >
-                  <Trophy className="h-3.5 w-3.5" />
-                  ¡+100 pts · Equipo #{guessSong.winnerTeam}!
-                </span>
-              )}
-              <h2 className="font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {guessSong.winnerTeam && (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1 font-display text-xs font-extrabold uppercase tracking-[0.12em] text-white",
+                      TEAM_THEMES[guessSong.winnerTeam].solidBg
+                    )}
+                  >
+                    <Trophy className="h-3.5 w-3.5" />
+                    ¡+100 pts · Equipo #{guessSong.winnerTeam}!
+                  </span>
+                )}
+
+                {syncedAudio.isPlaying && (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-[#022C70]">
+                    <AnimatedEqualizer active={!syncedAudio.isMuted} />
+                    <span>
+                      {syncedAudio.isMuted ? "Coro silenciado" : "Sonando coro"}
+                    </span>
+                  </span>
+                )}
+
+                {(syncedAudio.isPlaying || syncedAudio.needsUserTap) && (
+                  <button
+                    type="button"
+                    onClick={
+                      syncedAudio.needsUserTap
+                        ? syncedAudio.retryPlay
+                        : syncedAudio.toggleMute
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    {syncedAudio.needsUserTap ? (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        Activar audio
+                      </>
+                    ) : syncedAudio.isMuted ? (
+                      <>
+                        <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                        Activar sonido
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        Silenciar
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <h2 className="mt-2.5 font-display text-3xl font-extrabold tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
                 {currentSong.title}
               </h2>
               <p className="mt-1.5 text-lg font-semibold text-slate-500 xl:text-xl">
@@ -516,17 +621,49 @@ function GuessSongProjectorView({
               </p>
             </motion.div>
           ) : (
-            <motion.p
+            <motion.div
               key="waiting-hint"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="mt-5 text-base font-medium text-slate-500 xl:text-lg"
+              className="mt-5 flex flex-col items-center gap-2.5"
             >
-              {guessSong.status === "OPEN"
-                ? "¿La sabes? Presiona «¡Pedir la Palabra!» en tu celular y cántala o dila en voz alta."
-                : "Obsérvala con tu equipo y prepárate para pedir la palabra."}
-            </motion.p>
+              <p className="text-base font-medium text-slate-500 xl:text-lg">
+                {guessSong.status === "OPEN"
+                  ? "¿La sabes? Presiona «¡Pedir la Palabra!» en tu celular y cántala, dila en voz alta o escríbela."
+                  : "Obsérvala con tu equipo y prepárate para pedir la palabra."}
+              </p>
+
+              {(syncedAudio.isPlaying || syncedAudio.needsUserTap) && (
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-blue-200 bg-white px-4 py-1.5 shadow-sm">
+                  <AnimatedEqualizer
+                    active={syncedAudio.isPlaying && !syncedAudio.isMuted}
+                  />
+                  <span className="font-display text-xs font-bold text-[#022C70]">
+                    {syncedAudio.needsUserTap
+                      ? "Audio listo"
+                      : syncedAudio.isMuted
+                        ? "Coro silenciado"
+                        : "Reproduciendo coro"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={
+                      syncedAudio.needsUserTap
+                        ? syncedAudio.retryPlay
+                        : syncedAudio.toggleMute
+                    }
+                    className="rounded-full bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    {syncedAudio.needsUserTap
+                      ? "Reproducir"
+                      : syncedAudio.isMuted
+                        ? "Unmute"
+                        : "Mute"}
+                  </button>
+                </div>
+              )}
+            </motion.div>
           )}
         </AnimatePresence>
       </div>

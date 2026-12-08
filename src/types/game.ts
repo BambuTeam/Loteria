@@ -94,6 +94,8 @@ export interface GuessSongItem {
   emojis: string;
   title: string;
   artist: string;
+  aliases: string[];
+  audioUrl: string;
 }
 
 export interface GuessSongBuzzEntry {
@@ -105,10 +107,25 @@ export interface GuessSongBuzzEntry {
   deltaMs: number;
 }
 
+export interface GuessSongWrittenGuess {
+  playerId: string;
+  playerName: string;
+  teamNumber: TeamNumber;
+  text: string;
+  matched: boolean;
+  atMs: number;
+}
+
 export interface GuessSongModuleState {
   status: "WAITING" | "OPEN" | "REVEALED";
   currentSongIndex: number;
   openedAt: number | null;
+  revealedSongId: string | null;
+  revealedAtMs: number | null;
+  audioCueSongId: string | null;
+  audioCueAtMs: number | null;
+  audioStoppedAtMs: number | null;
+  lastWrittenGuess: GuessSongWrittenGuess | null;
   songs: GuessSongItem[];
   buzzQueue: GuessSongBuzzEntry[];
   dismissedTeams: TeamNumber[];

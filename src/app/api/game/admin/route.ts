@@ -300,6 +300,8 @@ export async function POST(request: NextRequest) {
             | "REVEAL_SONG"
             | "MARK_CORRECT"
             | "PASS_TURN"
+            | "PLAY_AUDIO_CUE"
+            | "STOP_AUDIO_CUE"
             | "ADJUST_TEAM_SCORE"
             | "RESET_SCORES",
           songIndex: body.songIndex,

@@ -1,6 +1,6 @@
+import { cloneSongsManifest } from "@/lib/songsManifest";
 import type {
   ActiveModule,
-  GuessSongItem,
   PartyModulesState,
   TeamNumber,
   TeamScoresMap,
@@ -100,81 +100,6 @@ export function normalizeActiveModule(raw?: string | null): ActiveModule {
   }
   return "LOTERIA";
 }
-
-export const DEFAULT_GUESS_SONGS: GuessSongItem[] = [
-  {
-    id: "song-1",
-    emojis: "🎄💔🚫👩‍❤️‍👨🌙",
-    title: "Last Christmas",
-    artist: "Wham!",
-  },
-  {
-    id: "song-2",
-    emojis: "🐟🐟🌊🏊‍♂️👶",
-    title: "Los Peces en el Río",
-    artist: "Villancico Tradicional",
-  },
-  {
-    id: "song-3",
-    emojis: "🎁❤️🙋‍♀️🎄💋",
-    title: "All I Want for Christmas Is You",
-    artist: "Mariah Carey",
-  },
-  {
-    id: "song-4",
-    emojis: "🎅🏻🏙️🎁🔔🚶",
-    title: "Santa Claus Llegó a la Ciudad",
-    artist: "Luis Miguel",
-  },
-  {
-    id: "song-5",
-    emojis: "🔔🎸🎶💃🎄",
-    title: "Jingle Bell Rock",
-    artist: "Bobby Helms",
-  },
-  {
-    id: "song-6",
-    emojis: "☃️❄️🌨️❤️🎶",
-    title: "Let It Snow! Let It Snow! Let It Snow!",
-    artist: "Dean Martin / Frank Sinatra",
-  },
-  {
-    id: "song-7",
-    emojis: "🐴🏜️🌟👑👶",
-    title: "Mi Burrito Sabanero",
-    artist: "Hugo Blanco / Juanes",
-  },
-  {
-    id: "song-8",
-    emojis: "🎸🥳🥂🎆🇪🇸",
-    title: "Feliz Navidad",
-    artist: "José Feliciano",
-  },
-  {
-    id: "song-9",
-    emojis: "❄️🌲🎁🎤🇲🇽",
-    title: "Blanca Navidad",
-    artist: "Luis Miguel",
-  },
-  {
-    id: "song-10",
-    emojis: "🎺🥁💃🏻🎉🇵🇷",
-    title: "El Año Viejo",
-    artist: "Tony Camargo",
-  },
-  {
-    id: "song-11",
-    emojis: "🔔⛪🎶✨👶",
-    title: "Campana sobre Campana",
-    artist: "Villancico Tradicional",
-  },
-  {
-    id: "song-12",
-    emojis: "🥂🍾🕛🍇🎊",
-    title: "Un Año Más",
-    artist: "Mecano",
-  },
-];
 
 export const DEFAULT_TRIVIA_QUESTIONS: TriviaQuestion[] = [
   {
@@ -312,7 +237,13 @@ export function createDefaultPartyModules(): PartyModulesState {
       status: "WAITING",
       currentSongIndex: 0,
       openedAt: null,
-      songs: DEFAULT_GUESS_SONGS.map((s) => ({ ...s })),
+      revealedSongId: null,
+      revealedAtMs: null,
+      audioCueSongId: null,
+      audioCueAtMs: null,
+      audioStoppedAtMs: null,
+      lastWrittenGuess: null,
+      songs: cloneSongsManifest(),
       buzzQueue: [],
       dismissedTeams: [],
       winnerTeam: null,
@@ -362,10 +293,21 @@ export function normalizePartyModules(
     guessSong: {
       ...defaults.guessSong,
       ...(rawGuessSong ?? {}),
-      songs:
-        rawGuessSong?.songs && rawGuessSong.songs.length > 0
-          ? rawGuessSong.songs
-          : defaults.guessSong.songs,
+      // Always use the canonical 12-song Latin Christmas manifest with aliases & audioUrl
+      songs: cloneSongsManifest(),
+      currentSongIndex: Math.max(
+        0,
+        Math.min(
+          defaults.guessSong.songs.length - 1,
+          Number(rawGuessSong?.currentSongIndex ?? 0) || 0
+        )
+      ),
+      revealedSongId: rawGuessSong?.revealedSongId ?? null,
+      revealedAtMs: rawGuessSong?.revealedAtMs ?? null,
+      audioCueSongId: rawGuessSong?.audioCueSongId ?? null,
+      audioCueAtMs: rawGuessSong?.audioCueAtMs ?? null,
+      audioStoppedAtMs: rawGuessSong?.audioStoppedAtMs ?? null,
+      lastWrittenGuess: rawGuessSong?.lastWrittenGuess ?? null,
       buzzQueue: rawGuessSong?.buzzQueue ?? [],
       dismissedTeams: rawGuessSong?.dismissedTeams ?? [],
       winnerTeam: rawGuessSong?.winnerTeam ?? null,
