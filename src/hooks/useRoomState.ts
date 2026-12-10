@@ -18,12 +18,17 @@ export function useGamePolling(params: {
   const inFlightRef = useRef(false);
   const consecutiveErrorsRef = useRef(0);
   const lastLoadedGameIdRef = useRef<string | null>(null);
+  /** Incremented on every authoritative replaceData to discard stale in-flight polls */
+  const mutationEpochRef = useRef(0);
+  const lastUpdatedAtRef = useRef(0);
+  const lastRoundIdRef = useRef<string | null>(null);
 
   const fetchState = useCallback(
     async (isInitial = false) => {
       if (!gameId || !enabled) return;
       if (inFlightRef.current && !isInitial) return;
 
+      const requestEpoch = mutationEpochRef.current;
       inFlightRef.current = true;
       try {
         const headers: Record<string, string> = {};
@@ -44,6 +49,27 @@ export function useGamePolling(params: {
           throw new Error(errBody.error || `HTTP ${res.status}`);
         }
         const json = (await res.json()) as GameStateResponse;
+
+        // Discard stale poll responses if a newer mutation already replaced state
+        if (requestEpoch !== mutationEpochRef.current) {
+          return;
+        }
+        const incomingUpdatedAt = json.metadata?.updatedAt ?? 0;
+        const incomingRoundId = json.metadata?.activeRoundId ?? null;
+        if (
+          !isInitial &&
+          incomingUpdatedAt > 0 &&
+          lastUpdatedAtRef.current > 0 &&
+          incomingRoundId === lastRoundIdRef.current &&
+          incomingUpdatedAt < lastUpdatedAtRef.current
+        ) {
+          return;
+        }
+
+        if (incomingUpdatedAt > 0) {
+          lastUpdatedAtRef.current = incomingUpdatedAt;
+          lastRoundIdRef.current = incomingRoundId;
+        }
         setData(json);
         setStatus("connected");
         setPollError(null);
@@ -73,6 +99,8 @@ export function useGamePolling(params: {
     if (lastLoadedGameIdRef.current !== gameId) {
       setLoading(true);
       setStatus("connecting");
+      lastUpdatedAtRef.current = 0;
+      lastRoundIdRef.current = null;
     }
     consecutiveErrorsRef.current = 0;
     fetchState(true);
@@ -107,6 +135,11 @@ export function useGamePolling(params: {
   }, [gameId, enabled, intervalMs, fetchState]);
 
   const replaceData = useCallback((next: GameStateResponse) => {
+    mutationEpochRef.current += 1;
+    if (next.metadata?.updatedAt) {
+      lastUpdatedAtRef.current = next.metadata.updatedAt;
+      lastRoundIdRef.current = next.metadata.activeRoundId ?? null;
+    }
     setData(next);
     setStatus("connected");
     setLoading(false);

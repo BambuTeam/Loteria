@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -15,6 +16,7 @@ import {
   GripVertical,
   Hand,
   HelpCircle,
+  History,
   Loader2,
   Music,
   Pencil,
@@ -53,6 +55,7 @@ import type {
   GuessSongItem,
   PartyModulesState,
   PlayerItem,
+  SongAuditAction,
   TeamNumber,
   TriviaQuestion,
 } from "@/types/game";
@@ -1061,6 +1064,36 @@ function AdminAudioEqualizer() {
   );
 }
 
+const AUDIT_ACTION_META: Record<
+  SongAuditAction,
+  { label: string; className: string }
+> = {
+  OPENED: {
+    label: "Abierta",
+    className: "bg-blue-50 text-[#1D4ED8] border-blue-200",
+  },
+  BUZZED: {
+    label: "Pidió palabra",
+    className: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  REJECTED: {
+    label: "Falló / Reabierta",
+    className: "bg-red-50 text-[#C8102E] border-red-200",
+  },
+  REVEALED: {
+    label: "Revelada",
+    className: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  },
+  POINTS_ADJUSTED: {
+    label: "Ajuste manual",
+    className: "bg-violet-50 text-violet-800 border-violet-200",
+  },
+  RESET: {
+    label: "Reinicio",
+    className: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+};
+
 function GuessSongAdminSection({
   modules,
   players,
@@ -1074,10 +1107,18 @@ function GuessSongAdminSection({
 }) {
   const { guessSong } = modules;
   const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
-  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
-  const waitingQueue = guessSong.buzzQueue.slice(1);
+  const activeSpeaker = guessSong.buzzedBy ?? guessSong.buzzQueue[0] ?? null;
+  const blockedTeams =
+    guessSong.blockedTeamsForCurrentSong ?? guessSong.dismissedTeams ?? [];
+  const auditLog = useMemo(
+    () => [...(guessSong.songAuditLog ?? [])].reverse(),
+    [guessSong.songAuditLog]
+  );
+
   const [playingSongId, setPlayingSongId] = useState<number | null>(null);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const [inspectedTeam, setInspectedTeam] = useState<TeamNumber | null>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   // Silently preload the selected song on the admin laptop too for instant playback
   useEffect(() => {
@@ -1125,7 +1166,7 @@ function GuessSongAdminSection({
     setAudioNotice(null);
   };
 
-  const teamMembers = useMemo(() => {
+  const { teamMembers, unassignedPlayers } = useMemo(() => {
     const counts: Record<TeamNumber, PlayerItem[]> = {
       1: [],
       2: [],
@@ -1133,12 +1174,15 @@ function GuessSongAdminSection({
       4: [],
       5: [],
     };
+    const unassigned: PlayerItem[] = [];
     for (const p of players) {
       if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
         counts[p.teamNumber].push(p);
+      } else {
+        unassigned.push(p);
       }
     }
-    return counts;
+    return { teamMembers: counts, unassignedPlayers: unassigned };
   }, [players]);
 
   const totalAssigned = useMemo(
@@ -1150,15 +1194,15 @@ function GuessSongAdminSection({
   const hasTeamsReady = guessSong.teamsAssigned || totalAssigned > 0;
   const activeStep: 1 | 2 | 3 = !hasTeamsReady
     ? 1
-    : guessSong.status === "OPEN" && activeSpeaker
+    : guessSong.status === "BUZZED" ||
+        (guessSong.status === "OPEN" && activeSpeaker) ||
+        guessSong.status === "REVEALED"
       ? 3
-      : guessSong.status === "REVEALED"
-        ? 3
-        : 2;
+      : 2;
 
   return (
     <div className="space-y-5">
-      {/* Header + Step 1: Equipos 1 al 5 */}
+      {/* Header + Step 1: Equipos 1 al 5 + Inspector & Manual Score Adjustments */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-soft">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
@@ -1173,11 +1217,13 @@ function GuessSongAdminSection({
                 Canción {guessSong.currentSongIndex + 1} de{" "}
                 {guessSong.songs.length} ·{" "}
                 <span className="font-semibold text-[#022C70]">
-                  {guessSong.status === "OPEN"
-                    ? "Micrófono abierto"
-                    : guessSong.status === "REVEALED"
-                      ? "Canción revelada"
-                      : "En espera"}
+                  {guessSong.status === "BUZZED"
+                    ? "Turno tomado (respondiendo)"
+                    : guessSong.status === "OPEN"
+                      ? "Micrófono abierto"
+                      : guessSong.status === "REVEALED"
+                        ? "Canción revelada"
+                        : "En espera"}
                 </span>
               </p>
             </div>
@@ -1222,50 +1268,226 @@ function GuessSongAdminSection({
             activeStep={activeStep}
           />
 
-          {/* 5 Teams Scoreboard + Member Counts */}
+          {/* 5 Teams Scoreboard + Member Counts (Click to Inspect / Reassign + Quick ±100) */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
             {TEAM_NUMBERS.map((num) => {
               const theme = TEAM_THEMES[num];
               const membersCount = teamMembers[num].length;
-              const score = guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ?? 0;
+              const score =
+                guessSong.teamScores[
+                  String(num) as "1" | "2" | "3" | "4" | "5"
+                ] ?? 0;
               const isSpeaking =
-                guessSong.status === "OPEN" && activeSpeaker?.teamNumber === num;
+                (guessSong.status === "BUZZED" || guessSong.status === "OPEN") &&
+                activeSpeaker?.teamNumber === num;
               const isWinner =
                 guessSong.status === "REVEALED" && guessSong.winnerTeam === num;
+              const isBlocked =
+                !guessSong.allowSameTeamRetry && blockedTeams.includes(num);
+              const isInspected = inspectedTeam === num;
 
               return (
                 <div
                   key={num}
                   className={cn(
-                    "relative rounded-2xl border p-3 transition",
+                    "relative flex flex-col justify-between rounded-2xl border p-3 transition",
                     isSpeaking || isWinner
                       ? `${theme.border} ${theme.softBg} ring-2 ${theme.ring}`
-                      : "border-slate-200/80 bg-[#F8FAFC]"
+                      : isInspected
+                        ? "border-[#1D4ED8] bg-blue-50/35 ring-2 ring-[#1D4ED8]/15"
+                        : "border-slate-200/80 bg-[#F8FAFC]"
                   )}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-lg px-2 py-0.5 font-display text-[11px] font-extrabold text-white",
-                        theme.solidBg
-                      )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInspectedTeam((prev) => (prev === num ? null : num))
+                    }
+                    title="Clic para ver integrantes y reasignar equipo"
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-lg px-2 py-0.5 font-display text-[11px] font-extrabold text-white",
+                          theme.solidBg
+                        )}
+                      >
+                        Equipo {num}
+                      </span>
+                      <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-500">
+                        {membersCount} {membersCount === 1 ? "jug." : "jugs."}
+                      </span>
+                    </div>
+                    <p className="mt-2 font-display text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-slate-900">
+                      {score}{" "}
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        pts
+                      </span>
+                    </p>
+                    {isBlocked && (
+                      <span className="mt-1 inline-block rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-[#C8102E]">
+                        Bloqueado esta ronda
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Quick Manual ±100 Correction Buttons */}
+                  <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-slate-200/70 pt-2">
+                    <button
+                      type="button"
+                      disabled={busy || score <= 0}
+                      onClick={() =>
+                        onAdminAction({
+                          action: "GUESS_SONG_ACTION",
+                          subAction: "ADJUST_TEAM_SCORE",
+                          teamNumber: num,
+                          delta: -100,
+                        })
+                      }
+                      title={`Restar 100 pts al Equipo #${num}`}
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 font-mono text-[10px] font-bold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-[#C8102E] disabled:opacity-35"
                     >
-                      Equipo {num}
-                    </span>
-                    <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-500">
-                      {membersCount} {membersCount === 1 ? "jug." : "jugs."}
-                    </span>
+                      -100
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        onAdminAction({
+                          action: "GUESS_SONG_ACTION",
+                          subAction: "ADJUST_TEAM_SCORE",
+                          teamNumber: num,
+                          delta: 100,
+                        })
+                      }
+                      title={`Sumar 100 pts al Equipo #${num}`}
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 font-mono text-[10px] font-bold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-50 disabled:opacity-35"
+                    >
+                      +100
+                    </button>
                   </div>
-                  <p className="mt-2 font-display text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-slate-900">
-                    {score}{" "}
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      pts
-                    </span>
-                  </p>
                 </div>
               );
             })}
           </div>
+
+          {/* Expandable Team Members Inspector + Quick Team Reassignment */}
+          {inspectedTeam !== null && (
+            <div className="mt-3 rounded-2xl border border-blue-200 bg-blue-50/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "rounded-lg px-2.5 py-0.5 font-display text-xs font-extrabold text-white",
+                      TEAM_THEMES[inspectedTeam].solidBg
+                    )}
+                  >
+                    Integrantes · Equipo #{inspectedTeam}
+                  </span>
+                  <span className="text-xs font-medium text-slate-500">
+                    ({teamMembers[inspectedTeam].length} jugadores)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedTeam(null)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-3 w-3" />
+                  Cerrar
+                </button>
+              </div>
+
+              {teamMembers[inspectedTeam].length === 0 ? (
+                <p className="mt-2.5 text-xs text-slate-500">
+                  Aún no hay jugadores asignados a este equipo.
+                </p>
+              ) : (
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {teamMembers[inspectedTeam].map((member) => (
+                    <div
+                      key={member.playerId}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-slate-900">
+                          {member.playerName}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-500">
+                          {member.department}
+                        </p>
+                      </div>
+                      <select
+                        aria-label={`Cambiar equipo de ${member.playerName}`}
+                        disabled={busy}
+                        value={member.teamNumber ?? inspectedTeam}
+                        onChange={(e) =>
+                          onAdminAction({
+                            action: "REASSIGN_PLAYER_TEAM",
+                            playerId: member.playerId,
+                            teamNumber: Number(e.target.value) as TeamNumber,
+                          })
+                        }
+                        className="shrink-0 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2 py-1 text-[11px] font-semibold text-slate-700 focus:border-[#1D4ED8] focus:outline-none"
+                      >
+                        {TEAM_NUMBERS.map((t) => (
+                          <option key={t} value={t}>
+                            Eq. #{t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {unassignedPlayers.length > 0 && (
+                <div className="mt-3 border-t border-blue-200/60 pt-3">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-amber-800">
+                    Sin equipo asignado ({unassignedPlayers.length})
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {unassignedPlayers.map((member) => (
+                      <div
+                        key={member.playerId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2"
+                      >
+                        <span className="truncate text-xs font-semibold text-slate-900">
+                          {member.playerName}
+                        </span>
+                        <select
+                          aria-label={`Asignar equipo a ${member.playerName}`}
+                          disabled={busy}
+                          defaultValue=""
+                          onChange={(e) => {
+                            const tn = Number(e.target.value) as TeamNumber;
+                            if (tn >= 1 && tn <= 5) {
+                              void onAdminAction({
+                                action: "REASSIGN_PLAYER_TEAM",
+                                playerId: member.playerId,
+                                teamNumber: tn,
+                              });
+                            }
+                          }}
+                          className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <option value="" disabled>
+                            Asignar...
+                          </option>
+                          {TEAM_NUMBERS.map((t) => (
+                            <option key={t} value={t}>
+                              Eq. #{t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {!hasTeamsReady && (
             <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-900">
@@ -1286,8 +1508,8 @@ function GuessSongAdminSection({
               Paso 2 · Selector de Canción (1 a {guessSong.songs.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Elige una canción, abre el turno para pedir la palabra y revela el
-              resultado en el proyector.
+              Al cambiar de canción se detiene el audio, se limpia el turno y se
+              precarga silenciosamente la nueva pista.
             </p>
           </div>
 
@@ -1318,11 +1540,7 @@ function GuessSongAdminSection({
                 stopAdminAudio();
                 void onAdminAction({
                   action: "GUESS_SONG_ACTION",
-                  subAction: "SELECT_SONG",
-                  songIndex: Math.min(
-                    guessSong.songs.length - 1,
-                    guessSong.currentSongIndex + 1
-                  ),
+                  subAction: "NEXT_SONG",
                 });
               }}
               aria-label="Siguiente canción"
@@ -1364,7 +1582,7 @@ function GuessSongAdminSection({
           })}
         </div>
 
-        {/* Private Organizer Card (Emojis + Secret Answer) */}
+        {/* Private Organizer Card (Sticker + Secret Answer + Controls) */}
         {currentSong && (
           <div className="mt-5 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1376,18 +1594,22 @@ function GuessSongAdminSection({
               <span
                 className={cn(
                   "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em]",
-                  guessSong.status === "OPEN"
-                    ? "bg-emerald-100 text-emerald-800"
-                    : guessSong.status === "REVEALED"
-                      ? "bg-blue-100 text-[#022C70]"
-                      : "bg-slate-200 text-slate-600"
+                  guessSong.status === "BUZZED"
+                    ? "bg-amber-100 text-amber-900"
+                    : guessSong.status === "OPEN"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : guessSong.status === "REVEALED"
+                        ? "bg-blue-100 text-[#022C70]"
+                        : "bg-slate-200 text-slate-600"
                 )}
               >
-                {guessSong.status === "OPEN"
-                  ? "Abierto para pedir palabra"
-                  : guessSong.status === "REVEALED"
-                    ? "Respuesta revelada"
-                    : "Listo para abrir"}
+                {guessSong.status === "BUZZED"
+                  ? "Turno tomado · Esperando validación"
+                  : guessSong.status === "OPEN"
+                    ? "Abierto para pedir palabra"
+                    : guessSong.status === "REVEALED"
+                      ? "Respuesta revelada"
+                      : "Listo para abrir"}
               </span>
             </div>
 
@@ -1400,7 +1622,8 @@ function GuessSongAdminSection({
                   status={
                     guessSong.status === "REVEALED"
                       ? "REVEALED"
-                      : guessSong.status === "OPEN" && activeSpeaker
+                      : guessSong.status === "BUZZED" ||
+                          (guessSong.status === "OPEN" && activeSpeaker)
                         ? "BUZZED"
                         : guessSong.status
                   }
@@ -1458,7 +1681,7 @@ function GuessSongAdminSection({
                 className="inline-flex items-center gap-2 rounded-xl bg-[#022C70] px-5 py-2.5 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#1D4ED8] disabled:opacity-50"
               >
                 <Eye className="h-4 w-4" />
-                Revelar Canción en Proyector
+                Revelar sin ganador
               </button>
 
               <button
@@ -1519,8 +1742,7 @@ function GuessSongAdminSection({
                       stopAdminAudio();
                       void onAdminAction({
                         action: "GUESS_SONG_ACTION",
-                        subAction: "SELECT_SONG",
-                        songIndex: guessSong.currentSongIndex + 1,
+                        subAction: "NEXT_SONG",
                       });
                     }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-display text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
@@ -1530,6 +1752,37 @@ function GuessSongAdminSection({
                   </button>
                 )}
             </div>
+
+            {/* Direct Award Without Buzzer (e.g. if a team sang it live without tapping) */}
+            {guessSong.status !== "REVEALED" && (
+              <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Premiar directo (+100 pts y revelar):
+                </span>
+                {TEAM_NUMBERS.map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      triggerAdminAudio(currentSong);
+                      void onAdminAction({
+                        action: "GUESS_SONG_ACTION",
+                        subAction: "REVEAL_AND_AWARD",
+                        teamNumber: num,
+                        delta: 100,
+                      });
+                    }}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 font-display text-[11px] font-bold text-white shadow-xs transition hover:opacity-90 disabled:opacity-45",
+                      TEAM_THEMES[num].solidBg
+                    )}
+                  >
+                    +100 Eq. #{num}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {audioNotice && (
               <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
@@ -1547,21 +1800,35 @@ function GuessSongAdminSection({
         )}
       </section>
 
-      {/* Step 3: Live Buzz Queue ("Pedir la Palabra") */}
+      {/* Step 3: Atomic Buzzer Turn Control + Bounce-Back ("Falló / Reabrir Palabra") */}
       <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-soft">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-sm font-bold text-slate-900">
-              Paso 3 · Cola en Vivo (&ldquo;Pedir la Palabra&rdquo;)
+              Paso 3 · Control de Turno (&ldquo;Pedir la Palabra&rdquo;)
             </h3>
             <p className="text-xs text-slate-500">
-              Compiten equipos distintos: el primer equipo en fila responde en
-              voz alta.
+              Buzzer atómico anti-colisión: solo el primer equipo en presionar
+              obtiene la palabra.
             </p>
           </div>
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-600">
-            {guessSong.buzzQueue.length} en fila
-          </span>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3 py-1.5 text-[11px] font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={Boolean(guessSong.allowSameTeamRetry)}
+              onChange={(e) =>
+                onAdminAction({
+                  action: "GUESS_SONG_ACTION",
+                  subAction: "TOGGLE_SAME_TEAM_RETRY",
+                  allowSameTeamRetry: e.target.checked,
+                })
+              }
+              className="h-3.5 w-3.5 accent-[#1D4ED8]"
+            />
+            Permitir que el mismo equipo vuelva a intentar
+          </label>
         </div>
 
         {guessSong.status === "REVEALED" && guessSong.winnerTeam ? (
@@ -1591,9 +1858,9 @@ function GuessSongAdminSection({
               </div>
             </div>
           </div>
-        ) : activeSpeaker ? (
-          <div className="mt-4 space-y-3">
-            {/* 1st Team in Queue */}
+        ) : activeSpeaker &&
+          (guessSong.status === "BUZZED" || guessSong.status === "OPEN") ? (
+          <div className="mt-4">
             <div
               className={cn(
                 "rounded-2xl border-2 p-5",
@@ -1610,10 +1877,11 @@ function GuessSongAdminSection({
                     )}
                   >
                     <Hand className="h-3.5 w-3.5" />
-                    1.º Tiene la palabra · Equipo #{activeSpeaker.teamNumber}
+                    Tiene la palabra · Equipo #{activeSpeaker.teamNumber}
                   </span>
                   <p className="mt-2 font-display text-2xl font-extrabold tracking-[-0.02em] text-slate-900">
-                    {activeSpeaker.playerName}
+                    ✋ ¡{activeSpeaker.playerName} (Equipo #
+                    {activeSpeaker.teamNumber}) tiene la palabra!
                   </p>
                   <p className="text-xs font-medium text-slate-600">
                     {activeSpeaker.department}
@@ -1639,7 +1907,7 @@ function GuessSongAdminSection({
                       if (currentSong) triggerAdminAudio(currentSong);
                       void onAdminAction({
                         action: "GUESS_SONG_ACTION",
-                        subAction: "MARK_CORRECT",
+                        subAction: "REVEAL_AND_AWARD",
                         teamNumber: activeSpeaker.teamNumber,
                         delta: 100,
                       });
@@ -1656,57 +1924,17 @@ function GuessSongAdminSection({
                     onClick={() =>
                       onAdminAction({
                         action: "GUESS_SONG_ACTION",
-                        subAction: "PASS_TURN",
+                        subAction: "REJECT_BUZZ_AND_REOPEN",
                       })
                     }
                     className="inline-flex items-center gap-2 rounded-xl bg-[#C8102E] px-5 py-3 font-display text-xs font-bold text-white shadow-soft transition hover:bg-[#A50D26] disabled:opacity-50"
                   >
                     <X className="h-4 w-4 stroke-[3]" />
-                    Incorrecto (Pasar turno)
+                    ❌ Falló / Reabrir Palabra
                   </button>
                 </div>
               </div>
             </div>
-
-            {/* Remaining Teams Waiting in Queue */}
-            {waitingQueue.length > 0 && (
-              <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3.5">
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-                  Siguientes en fila
-                </p>
-                <div className="space-y-1.5">
-                  {waitingQueue.map((entry, idx) => {
-                    const theme = TEAM_THEMES[entry.teamNumber];
-                    return (
-                      <div
-                        key={entry.playerId}
-                        className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-white px-3 py-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-slate-400">
-                            {idx + 2}.º
-                          </span>
-                          <span
-                            className={cn(
-                              "rounded-md px-2 py-0.5 font-display text-[10px] font-bold text-white",
-                              theme.solidBg
-                            )}
-                          >
-                            Equipo #{entry.teamNumber}
-                          </span>
-                          <span className="font-semibold text-slate-800">
-                            {entry.playerName}
-                          </span>
-                        </div>
-                        <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-400">
-                          +{(entry.deltaMs / 1000).toFixed(2)}s
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
         ) : (
           <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] px-4 py-8 text-center">
@@ -1715,11 +1943,195 @@ function GuessSongAdminSection({
                 ? "Micrófono abierto · Esperando que un equipo pida la palabra..."
                 : "Presiona «Abrir Pedir Palabra» para activar el botón en todos los celulares."}
             </p>
-            {guessSong.dismissedTeams.length > 0 && (
-              <p className="mt-1.5 text-xs text-slate-500">
-                Equipos que ya intentaron en esta canción:{" "}
-                {guessSong.dismissedTeams.map((t) => `#${t}`).join(", ")}
+            {blockedTeams.length > 0 && !guessSong.allowSameTeamRetry && (
+              <p className="mt-1.5 text-xs font-medium text-slate-500">
+                Equipos bloqueados en esta canción:{" "}
+                <strong className="text-[#C8102E]">
+                  {blockedTeams.map((t) => `Equipo #${t}`).join(", ")}
+                </strong>
               </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Accordion: Historial y Auditoría de Rondas (songAuditLog) */}
+      <section className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-soft">
+        <button
+          type="button"
+          onClick={() => setAuditOpen((prev) => !prev)}
+          aria-expanded={auditOpen}
+          className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left transition hover:bg-slate-50/70"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-[#022C70]">
+              <History className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Historial y Auditoría de Rondas
+              </h3>
+              <p className="text-xs text-slate-500">
+                Bitácora cronológica en DynamoDB y corrección manual de puntos.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-600">
+              {auditLog.length} {auditLog.length === 1 ? "evento" : "eventos"}
+            </span>
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 text-slate-400 transition-transform duration-200",
+                auditOpen && "rotate-180"
+              )}
+            />
+          </div>
+        </button>
+
+        {auditOpen && (
+          <div className="border-t border-slate-100 px-6 py-4 space-y-4">
+            {/* Compact Manual Points Correction Bar */}
+            <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500">
+                Corrección manual rápida de marcadores
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                {TEAM_NUMBERS.map((num) => {
+                  const score =
+                    guessSong.teamScores[
+                      String(num) as "1" | "2" | "3" | "4" | "5"
+                    ] ?? 0;
+                  return (
+                    <div
+                      key={num}
+                      className="flex items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                    >
+                      <span className="font-display text-xs font-bold text-slate-800">
+                        Eq. #{num}{" "}
+                        <span className="font-mono text-[11px] text-slate-400">
+                          ({score})
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busy || score <= 0}
+                          onClick={() =>
+                            onAdminAction({
+                              action: "GUESS_SONG_ACTION",
+                              subAction: "ADJUST_TEAM_SCORE",
+                              teamNumber: num,
+                              delta: -100,
+                            })
+                          }
+                          className="rounded-md bg-red-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#C8102E] hover:bg-red-100 disabled:opacity-35"
+                        >
+                          -100
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            onAdminAction({
+                              action: "GUESS_SONG_ACTION",
+                              subAction: "ADJUST_TEAM_SCORE",
+                              teamNumber: num,
+                              delta: 100,
+                            })
+                          }
+                          className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-35"
+                        >
+                          +100
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {auditLog.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-[#F8FAFC] py-6 text-center text-xs text-slate-400">
+                Aún no hay eventos registrados en esta sesión de Adivina la
+                Canción.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-x-auto overflow-y-auto rounded-2xl border border-slate-200/80">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-[#F8FAFC] text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">
+                    <tr className="border-b border-slate-200/80">
+                      <th className="px-3 py-2">Hora</th>
+                      <th className="px-3 py-2">Canción</th>
+                      <th className="px-3 py-2">Acción</th>
+                      <th className="px-3 py-2">Jugador / Equipo</th>
+                      <th className="px-3 py-2 text-right">Puntos</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {auditLog.map((ev) => {
+                      const badge = AUDIT_ACTION_META[ev.action];
+                      return (
+                        <tr key={ev.id} className="hover:bg-slate-50/70">
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                            {ev.timestamp}
+                          </td>
+                          <td className="max-w-[180px] truncate px-3 py-2 font-medium text-slate-800">
+                            #{ev.songNumber} · {ev.songTitle}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <span
+                              className={cn(
+                                "inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold",
+                                badge.className
+                              )}
+                            >
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {ev.teamNumber ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 font-display text-[10px] font-bold text-white",
+                                    TEAM_THEMES[ev.teamNumber].solidBg
+                                  )}
+                                >
+                                  Eq. #{ev.teamNumber}
+                                </span>
+                                {ev.playerName && (
+                                  <span className="font-semibold text-slate-900">
+                                    {ev.playerName}
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                {ev.note || "—"}
+                              </span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-bold tabular-nums">
+                            {ev.pointsDelta > 0 ? (
+                              <span className="text-emerald-700">
+                                +{ev.pointsDelta}
+                              </span>
+                            ) : ev.pointsDelta < 0 ? (
+                              <span className="text-[#C8102E]">
+                                {ev.pointsDelta}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}

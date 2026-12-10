@@ -26,7 +26,11 @@ import {
   clampRaffleGiftNumber,
   formatRaffleGiftLabel,
 } from "@/lib/partyDefaults";
-import { playRouletteTick, playWinnerFanfare } from "@/lib/sound";
+import {
+  playBuzzerChime,
+  playRouletteTick,
+  playWinnerFanfare,
+} from "@/lib/sound";
 import {
   compareTriviaScores,
   formatTriviaTimeSec,
@@ -482,9 +486,9 @@ function GuessSongProjectorView({
 }) {
   const { guessSong } = modules;
   const currentSong = guessSong.songs[guessSong.currentSongIndex] ?? null;
-  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
-  const nextInQueue = guessSong.buzzQueue.slice(1, 4);
+  const activeSpeaker = guessSong.buzzedBy ?? guessSong.buzzQueue[0] ?? null;
   const celebratedSongRef = useRef<string | null>(null);
+  const lastBuzzedChimeRef = useRef<string | null>(null);
 
   const effectiveAudioSongId =
     guessSong.audioCueSongId ??
@@ -498,11 +502,26 @@ function GuessSongProjectorView({
     active: true,
     preloadSongId: currentSong?.id ?? null,
     songId: effectiveAudioSongId,
+    playNonce: guessSong.audioPlayNonce ?? null,
     triggerAtMs: effectiveAudioTriggerAtMs,
     stoppedAtMs: guessSong.audioStoppedAtMs,
     maxDurationMs: 19_500,
     externalMuted: !soundEnabled,
   });
+
+  // Play crisp buzzer bell chime whenever a fresh player wins the floor
+  useEffect(() => {
+    if (
+      (guessSong.status === "BUZZED" || guessSong.status === "OPEN") &&
+      activeSpeaker
+    ) {
+      const buzzKey = `${activeSpeaker.playerId}-${activeSpeaker.timestampMs}`;
+      if (lastBuzzedChimeRef.current !== buzzKey) {
+        lastBuzzedChimeRef.current = buzzKey;
+        if (soundEnabled) playBuzzerChime(true);
+      }
+    }
+  }, [guessSong.status, activeSpeaker, soundEnabled]);
 
   const memberCounts = useMemo(() => {
     const map: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -550,7 +569,8 @@ function GuessSongProjectorView({
               String(num) as "1" | "2" | "3" | "4" | "5"
             ] ?? 0;
           const isSpeaking =
-            guessSong.status === "OPEN" && activeSpeaker?.teamNumber === num;
+            (guessSong.status === "BUZZED" || guessSong.status === "OPEN") &&
+            activeSpeaker?.teamNumber === num;
           const isWinner =
             guessSong.status === "REVEALED" && guessSong.winnerTeam === num;
 
@@ -604,18 +624,22 @@ function GuessSongProjectorView({
           <span
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em]",
-              guessSong.status === "OPEN"
-                ? "bg-emerald-100 text-emerald-800"
-                : guessSong.status === "REVEALED"
-                  ? "bg-blue-100 text-[#022C70]"
-                  : "bg-slate-200/80 text-slate-600"
+              guessSong.status === "BUZZED"
+                ? "bg-amber-100 text-amber-900"
+                : guessSong.status === "OPEN"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : guessSong.status === "REVEALED"
+                    ? "bg-blue-100 text-[#022C70]"
+                    : "bg-slate-200/80 text-slate-600"
             )}
           >
-            {guessSong.status === "OPEN"
-              ? "✋ ¡Pidan la palabra!"
-              : guessSong.status === "REVEALED"
-                ? "Respuesta revelada"
-                : "Atentos a los emojis"}
+            {guessSong.status === "BUZZED"
+              ? "✋ ¡Turno tomado!"
+              : guessSong.status === "OPEN"
+                ? "✋ ¡Pidan la palabra!"
+                : guessSong.status === "REVEALED"
+                  ? "Respuesta revelada"
+                  : "Atentos a los emojis"}
           </span>
         </div>
 
@@ -629,7 +653,8 @@ function GuessSongProjectorView({
               status={
                 guessSong.status === "REVEALED"
                   ? "REVEALED"
-                  : guessSong.status === "OPEN" && activeSpeaker
+                  : guessSong.status === "BUZZED" ||
+                      (guessSong.status === "OPEN" && activeSpeaker)
                     ? "BUZZED"
                     : guessSong.status
               }
@@ -763,48 +788,26 @@ function GuessSongProjectorView({
       {/* Real-time Highlight Banner: Who Has the Floor */}
       <div className="w-full shrink-0 min-h-[58px] xl:min-h-[72px]">
         <AnimatePresence mode="wait">
-          {guessSong.status === "OPEN" && activeSpeaker ? (
+          {(guessSong.status === "BUZZED" || guessSong.status === "OPEN") &&
+          activeSpeaker ? (
             <motion.div
-              key={`speaker-${activeSpeaker.teamNumber}-${activeSpeaker.playerId}`}
-              initial={{ opacity: 0, y: 10, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
+              key={`speaker-${activeSpeaker.teamNumber}-${activeSpeaker.playerId}-${activeSpeaker.timestampMs}`}
+              initial={{ opacity: 0, y: 12, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: [0.95, 1.02, 1] }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ type: "spring", stiffness: 320, damping: 24 }}
+              transition={{ type: "spring", stiffness: 320, damping: 22 }}
               className={cn(
-                "flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3 text-white shadow-card xl:px-6 xl:py-3.5",
+                "flex flex-wrap items-center justify-center gap-3 rounded-2xl px-6 py-3.5 text-center text-white shadow-card xl:py-4",
                 TEAM_THEMES[activeSpeaker.teamNumber].solidBg
               )}
             >
-              <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20 xl:h-11 xl:w-11">
-                  <Hand className="h-5 w-5 xl:h-6 xl:w-6" />
-                </span>
-                <div className="text-left">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/85">
-                    Tiene la palabra
-                  </p>
-                  <p className="font-display text-xl font-extrabold tracking-[-0.02em] xl:text-3xl">
-                    EQUIPO #{activeSpeaker.teamNumber} ·{" "}
-                    {activeSpeaker.playerName}
-                  </p>
-                </div>
-              </div>
-
-              {nextInQueue.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">
-                    En fila:
-                  </span>
-                  {nextInQueue.map((item, idx) => (
-                    <span
-                      key={item.playerId}
-                      className="rounded-lg bg-white/20 px-2.5 py-1 font-display text-xs font-bold tabular-nums"
-                    >
-                      {idx + 2}.º Eq. #{item.teamNumber}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20 xl:h-11 xl:w-11">
+                <Hand className="h-5 w-5 xl:h-6 xl:w-6" />
+              </span>
+              <p className="font-display text-xl font-extrabold tracking-[-0.02em] sm:text-2xl xl:text-3xl">
+                ✋ ¡{activeSpeaker.playerName} (Equipo #
+                {activeSpeaker.teamNumber}) tiene la palabra!
+              </p>
             </motion.div>
           ) : guessSong.status === "OPEN" ? (
             <motion.div

@@ -129,23 +129,51 @@ export interface GuessSongWrittenGuess {
   atMs: number;
 }
 
+export type SongAuditAction =
+  | "OPENED"
+  | "BUZZED"
+  | "REJECTED"
+  | "REVEALED"
+  | "POINTS_ADJUSTED"
+  | "RESET";
+
+export interface SongAuditEvent {
+  id: string;
+  /** Formatted local-style HH:MM:SS time string */
+  timestamp: string;
+  timestampMs: number;
+  /** 1-based song number (1..12) */
+  songNumber: number;
+  songTitle: string;
+  action: SongAuditAction;
+  playerName?: string;
+  teamNumber?: TeamNumber;
+  pointsDelta: number;
+  note?: string;
+}
+
 export interface GuessSongModuleState {
-  status: "WAITING" | "OPEN" | "REVEALED";
+  status: "WAITING" | "OPEN" | "BUZZED" | "REVEALED";
   currentSongIndex: number;
   openedAt: number | null;
   revealedSongId: number | string | null;
   revealedAtMs: number | null;
   audioStartedAt: number | null;
+  audioPlayNonce: string | null;
   audioCueSongId: number | string | null;
   audioCueAtMs: number | null;
   audioStoppedAtMs: number | null;
   lastWrittenGuess: GuessSongWrittenGuess | null;
   songs: GuessSongItem[];
+  buzzedBy: GuessSongBuzzEntry | null;
   buzzQueue: GuessSongBuzzEntry[];
+  blockedTeamsForCurrentSong: TeamNumber[];
   dismissedTeams: TeamNumber[];
+  allowSameTeamRetry: boolean;
   winnerTeam: TeamNumber | null;
   teamsAssigned: boolean;
   teamScores: TeamScoresMap;
+  songAuditLog: SongAuditEvent[];
 }
 
 export interface RaffleParticipant {

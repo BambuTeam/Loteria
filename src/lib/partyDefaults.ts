@@ -144,16 +144,21 @@ export function createDefaultPartyModules(): PartyModulesState {
       revealedSongId: null,
       revealedAtMs: null,
       audioStartedAt: null,
+      audioPlayNonce: null,
       audioCueSongId: null,
       audioCueAtMs: null,
       audioStoppedAtMs: null,
       lastWrittenGuess: null,
       songs: cloneSongsManifest(),
+      buzzedBy: null,
       buzzQueue: [],
+      blockedTeamsForCurrentSong: [],
       dismissedTeams: [],
+      allowSameTeamRetry: false,
       winnerTeam: null,
       teamsAssigned: false,
       teamScores: createEmptyTeamScores(),
+      songAuditLog: [],
     },
     raffle: {
       status: "IDLE",
@@ -280,15 +285,28 @@ export function normalizePartyModules(
       revealedSongId: rawGuessSong?.revealedSongId ?? null,
       revealedAtMs: rawGuessSong?.revealedAtMs ?? null,
       audioStartedAt: rawGuessSong?.audioStartedAt ?? null,
+      audioPlayNonce: rawGuessSong?.audioPlayNonce ?? null,
       audioCueSongId: rawGuessSong?.audioCueSongId ?? null,
       audioCueAtMs: rawGuessSong?.audioCueAtMs ?? null,
       audioStoppedAtMs: rawGuessSong?.audioStoppedAtMs ?? null,
       lastWrittenGuess: rawGuessSong?.lastWrittenGuess ?? null,
+      buzzedBy: rawGuessSong?.buzzedBy ?? rawGuessSong?.buzzQueue?.[0] ?? null,
       buzzQueue: rawGuessSong?.buzzQueue ?? [],
-      dismissedTeams: rawGuessSong?.dismissedTeams ?? [],
+      blockedTeamsForCurrentSong:
+        rawGuessSong?.blockedTeamsForCurrentSong ??
+        rawGuessSong?.dismissedTeams ??
+        [],
+      dismissedTeams:
+        rawGuessSong?.dismissedTeams ??
+        rawGuessSong?.blockedTeamsForCurrentSong ??
+        [],
+      allowSameTeamRetry: Boolean(rawGuessSong?.allowSameTeamRetry),
       winnerTeam: rawGuessSong?.winnerTeam ?? null,
       teamsAssigned: Boolean(rawGuessSong?.teamsAssigned),
       teamScores: normalizedTeamScores,
+      songAuditLog: Array.isArray(rawGuessSong?.songAuditLog)
+        ? rawGuessSong.songAuditLog.slice(-100)
+        : [],
     },
     raffle: {
       ...defaults.raffle,

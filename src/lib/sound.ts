@@ -102,6 +102,36 @@ export function playLoteriaAlert(enabled = true) {
   });
 }
 
+export function playBuzzerChime(enabled = true) {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 1318.51, offset: 0, dur: 0.18 }, // E6
+    { freq: 1760.0, offset: 0.09, dur: 0.34 }, // A6
+  ];
+
+  notes.forEach(({ freq, offset, dur }) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const start = now + offset;
+
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, start);
+
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.24, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  });
+}
+
 export function playWinnerFanfare(enabled = true) {
   if (!enabled) return;
   const ctx = getAudioContext();

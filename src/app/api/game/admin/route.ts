@@ -17,10 +17,12 @@ import {
 } from "@/lib/dynamoRepository";
 import {
   assignTeamsToPlayers,
+  reassignPlayerTeam,
   runGuessSongAdminAction,
   runRaffleAdminAction,
   runTriviaAdminAction,
   setActiveModule,
+  type GuessSongAdminSubAction,
   type RaffleAdminSubAction,
   type TriviaAdminSubAction,
   type TriviaQuestionPayload,
@@ -78,6 +80,7 @@ export async function POST(request: NextRequest) {
       songIndex?: number;
       teamNumber?: TeamNumber;
       delta?: number;
+      allowSameTeamRetry?: boolean;
       giftNumber?: number;
       prizeName?: string;
       excludePreviousWinners?: boolean;
@@ -324,6 +327,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true, state });
       }
 
+      case "REASSIGN_PLAYER_TEAM": {
+        if (!gameId || !body.playerId || !body.teamNumber) {
+          return NextResponse.json(
+            {
+              error:
+                "gameId, playerId y teamNumber (1-5) son obligatorios para REASSIGN_PLAYER_TEAM.",
+            },
+            { status: 400 }
+          );
+        }
+        const state = await reassignPlayerTeam({
+          gameId,
+          playerId: body.playerId,
+          teamNumber: body.teamNumber,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
       case "GUESS_SONG_ACTION": {
         if (!gameId || !body.subAction) {
           return NextResponse.json(
@@ -336,19 +357,11 @@ export async function POST(request: NextRequest) {
         }
         const state = await runGuessSongAdminAction({
           gameId,
-          subAction: body.subAction as
-            | "SELECT_SONG"
-            | "OPEN_BUZZ"
-            | "REVEAL_SONG"
-            | "MARK_CORRECT"
-            | "PASS_TURN"
-            | "PLAY_AUDIO_CUE"
-            | "STOP_AUDIO_CUE"
-            | "ADJUST_TEAM_SCORE"
-            | "RESET_SCORES",
+          subAction: body.subAction as GuessSongAdminSubAction,
           songIndex: body.songIndex,
           teamNumber: body.teamNumber,
           delta: body.delta,
+          allowSameTeamRetry: body.allowSameTeamRetry,
         });
         return NextResponse.json({ ok: true, state });
       }

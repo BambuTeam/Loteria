@@ -22,6 +22,8 @@ export interface SynchronizedSongPlayerOptions {
   preloadSongId?: number | string | null;
   /** Song ID to play (numeric or stringified from DynamoDB) */
   songId: number | string | null;
+  /** Unique playback nonce per reveal/cue to guarantee single play without re-render cuts */
+  playNonce?: string | null;
   /** Server timestamp when this audio cue or reveal was triggered */
   triggerAtMs: number | null;
   /** Server timestamp when admin stopped audio or changed songs */
@@ -48,6 +50,7 @@ export function useSynchronizedSongPlayer({
   active,
   preloadSongId = null,
   songId,
+  playNonce = null,
   triggerAtMs,
   stoppedAtMs,
   maxDurationMs = 19_500,
@@ -147,7 +150,9 @@ export function useSynchronizedSongPlayer({
     if (!Number.isFinite(numericId)) return;
     if (stoppedAtMs && stoppedAtMs >= triggerAtMs) return;
 
-    const cueKey = `${numericId}:${triggerAtMs}`;
+    const cueKey = playNonce
+      ? `${numericId}:${playNonce}`
+      : `${numericId}:${triggerAtMs}`;
     if (lastPlayedCueKeyRef.current === cueKey) return;
 
     // Ignore cues older than 22 seconds (e.g. joining late)
@@ -159,7 +164,7 @@ export function useSynchronizedSongPlayer({
     lastPlayedCueKeyRef.current = cueKey;
     lastPlayedTriggerAtRef.current = triggerAtMs;
     triggerSong(numericId);
-  }, [active, songId, triggerAtMs, stoppedAtMs, triggerSong]);
+  }, [active, songId, playNonce, triggerAtMs, stoppedAtMs, triggerSong]);
 
   // Unlock AudioContext + HTMLAudioElement on first pointer/touch interaction
   useEffect(() => {

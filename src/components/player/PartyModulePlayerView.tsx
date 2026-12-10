@@ -33,7 +33,11 @@ import {
   clampRaffleGiftNumber,
   formatRaffleGiftLabel,
 } from "@/lib/partyDefaults";
-import { playWinnerFanfare, triggerHaptic } from "@/lib/sound";
+import {
+  playBuzzerChime,
+  playWinnerFanfare,
+  triggerHaptic,
+} from "@/lib/sound";
 import {
   compareTriviaScores,
   formatTriviaTimeSec,
@@ -236,11 +240,13 @@ export function PartyModulePlayerView({
       : activeModule === "GUESS_SONG"
         ? !teamNumber
           ? "Mira la pantalla · Pronto te asignaremos tu equipo del 1 al 5"
-          : modules.guessSong.status === "OPEN"
-            ? "¡Si tu equipo sabe la canción, pide la palabra!"
-            : modules.guessSong.status === "REVEALED"
-              ? "Canción revelada · Prepárate para la siguiente"
-              : "Mira los emojis en pantalla con tu equipo"
+          : modules.guessSong.status === "BUZZED" && modules.guessSong.buzzedBy
+            ? `✋ ¡${modules.guessSong.buzzedBy.playerName} (Equipo #${modules.guessSong.buzzedBy.teamNumber}) tiene la palabra!`
+            : modules.guessSong.status === "OPEN"
+              ? "¡Si tu equipo sabe la canción, pide la palabra!"
+              : modules.guessSong.status === "REVEALED"
+                ? "Canción revelada · Prepárate para la siguiente"
+                : "Mira las pistas en pantalla con tu equipo"
         : "Mira la pantalla principal · Tu boleto está participando";
 
   return (
@@ -698,12 +704,18 @@ function GuessSongPlayerControl({
   const [writtenAnswer, setWrittenAnswer] = useState("");
   const [writtenFeedback, setWrittenFeedback] = useState<string | null>(null);
   const celebratedWinRef = useRef<string | null>(null);
+  const lastBuzzedChimeRef = useRef<string | null>(null);
 
   useEffect(() => {
     setBuzzedLocally(false);
     setWrittenAnswer("");
     setWrittenFeedback(null);
-  }, [guessSong.currentSongIndex, guessSong.openedAt, guessSong.status]);
+  }, [
+    guessSong.currentSongIndex,
+    guessSong.openedAt,
+    guessSong.status,
+    guessSong.buzzedBy?.timestampMs,
+  ]);
 
   const effectiveAudioSongId =
     guessSong.audioCueSongId ??
@@ -717,6 +729,7 @@ function GuessSongPlayerControl({
     active: true,
     preloadSongId: currentSong?.id ?? null,
     songId: effectiveAudioSongId,
+    playNonce: guessSong.audioPlayNonce ?? null,
     triggerAtMs: effectiveAudioTriggerAtMs,
     stoppedAtMs: guessSong.audioStoppedAtMs,
     maxDurationMs: 19_500,
@@ -728,18 +741,37 @@ function GuessSongPlayerControl({
       0
     : 0;
 
-  const myQueueIndex = teamNumber
-    ? guessSong.buzzQueue.findIndex((b) => b.teamNumber === teamNumber)
-    : -1;
-  const myPosition = myQueueIndex >= 0 ? myQueueIndex + 1 : null;
-  const activeSpeaker = guessSong.buzzQueue[0] ?? null;
-  const isDismissed = Boolean(
-    teamNumber && guessSong.dismissedTeams.includes(teamNumber)
+  const activeSpeaker = guessSong.buzzedBy ?? guessSong.buzzQueue[0] ?? null;
+  const blockedTeams =
+    guessSong.blockedTeamsForCurrentSong ?? guessSong.dismissedTeams ?? [];
+  const isBlocked = Boolean(
+    teamNumber &&
+      !guessSong.allowSameTeamRetry &&
+      blockedTeams.includes(teamNumber)
   );
-  const isMyTeamFloor = guessSong.status === "OPEN" && myPosition === 1;
+  const isTurnActive =
+    (guessSong.status === "BUZZED" || guessSong.status === "OPEN") &&
+    Boolean(activeSpeaker);
+  const isMyTeamFloor =
+    isTurnActive && Boolean(teamNumber && activeSpeaker?.teamNumber === teamNumber);
+  const isOtherTeamFloor = isTurnActive && !isMyTeamFloor;
   const isMyTeamWinner =
     guessSong.status === "REVEALED" &&
     Boolean(teamNumber && guessSong.winnerTeam === teamNumber);
+
+  // Play crisp buzzer bell chime + haptic on phones when someone wins the turn
+  useEffect(() => {
+    if (isTurnActive && activeSpeaker) {
+      const buzzKey = `${activeSpeaker.playerId}-${activeSpeaker.timestampMs}`;
+      if (lastBuzzedChimeRef.current !== buzzKey) {
+        lastBuzzedChimeRef.current = buzzKey;
+        playBuzzerChime(true);
+        if (teamNumber && activeSpeaker.teamNumber === teamNumber) {
+          triggerHaptic([50, 30, 80]);
+        }
+      }
+    }
+  }, [isTurnActive, activeSpeaker, teamNumber]);
 
   useEffect(() => {
     const winKey = `${currentSong?.id ?? ""}-${teamNumber ?? ""}-${guessSong.revealedAtMs ?? ""}`;
@@ -768,8 +800,8 @@ function GuessSongPlayerControl({
   const isButtonDisabled =
     !teamNumber ||
     guessSong.status !== "OPEN" ||
-    myPosition !== null ||
-    isDismissed ||
+    Boolean(activeSpeaker) ||
+    isBlocked ||
     buzzedLocally ||
     submitting;
 
@@ -871,7 +903,8 @@ function GuessSongPlayerControl({
                 status={
                   guessSong.status === "REVEALED"
                     ? "REVEALED"
-                    : guessSong.status === "OPEN" && activeSpeaker
+                    : guessSong.status === "BUZZED" ||
+                        (guessSong.status === "OPEN" && activeSpeaker)
                       ? "BUZZED"
                       : guessSong.status
                 }
@@ -970,12 +1003,12 @@ function GuessSongPlayerControl({
                 "relative flex h-48 w-48 flex-col items-center justify-center rounded-full border-8 px-4 font-display shadow-2xl transition-all",
                 !teamNumber || guessSong.status === "WAITING"
                   ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
-                  : isDismissed
+                  : isBlocked
                     ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 shadow-none"
                     : isMyTeamFloor
                       ? "border-emerald-200 bg-emerald-600 text-white"
-                      : myPosition !== null
-                        ? "border-blue-200 bg-[#022C70] text-white"
+                      : isOtherTeamFloor
+                        ? "cursor-not-allowed border-amber-200 bg-amber-50 text-amber-800 shadow-none"
                         : theme
                           ? `border-white/50 ${theme.solidBg} text-white ring-4 ${theme.ring} active:scale-95`
                           : "border-red-200 bg-[#C8102E] text-white"
@@ -988,7 +1021,7 @@ function GuessSongPlayerControl({
                   <Lock className="mb-2 h-9 w-9" />
                   <span className="text-base font-extrabold">EN ESPERA</span>
                 </>
-              ) : isDismissed ? (
+              ) : isBlocked ? (
                 <>
                   <X className="mb-2 h-10 w-10" />
                   <span className="text-base font-extrabold">TURNO PASADO</span>
@@ -1000,13 +1033,11 @@ function GuessSongPlayerControl({
                     ¡TIENEN LA PALABRA!
                   </span>
                 </>
-              ) : myPosition !== null ? (
+              ) : isOtherTeamFloor && activeSpeaker ? (
                 <>
-                  <span className="text-3xl font-extrabold tabular-nums">
-                    #{myPosition}
-                  </span>
-                  <span className="mt-1 text-xs font-bold uppercase tracking-wider opacity-90">
-                    En fila #{myPosition}...
+                  <Hand className="mb-1.5 h-9 w-9" />
+                  <span className="text-sm font-extrabold leading-tight">
+                    TURNO EQUIPO #{activeSpeaker.teamNumber}
                   </span>
                 </>
               ) : (
@@ -1031,11 +1062,15 @@ function GuessSongPlayerControl({
                 <p className="text-sm font-medium text-slate-500">
                   Espera a que el animador abra el micrófono para esta canción.
                 </p>
-              ) : isMyTeamFloor ? (
+              ) : isMyTeamFloor && activeSpeaker ? (
                 <div className="space-y-3 text-left">
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-center">
                     <p className="font-display text-sm font-extrabold text-emerald-800">
-                      ¡Tu equipo tiene la palabra! Dila en voz alta
+                      ✋ ¡{activeSpeaker.playerName} (Equipo #
+                      {activeSpeaker.teamNumber}) tiene la palabra!
+                    </p>
+                    <p className="mt-0.5 text-xs text-emerald-700">
+                      Dila en voz alta o escríbela abajo
                     </p>
                   </div>
 
@@ -1072,31 +1107,19 @@ function GuessSongPlayerControl({
                     )}
                   </form>
                 </div>
-              ) : myPosition !== null ? (
-                <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-2.5">
-                  <p className="font-display text-sm font-bold text-[#022C70]">
-                    En fila #{myPosition}...
-                  </p>
-                  {activeSpeaker && (
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      Respondiendo ahora: Equipo #{activeSpeaker.teamNumber} ·{" "}
-                      {activeSpeaker.playerName}
-                    </p>
-                  )}
-                </div>
-              ) : isDismissed ? (
+              ) : isBlocked ? (
                 <p className="text-sm font-medium text-slate-500">
                   Tu equipo ya intentó en esta canción. ¡Prepárense para la
                   siguiente!
                 </p>
-              ) : activeSpeaker ? (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5">
-                  <p className="text-xs font-bold text-amber-900">
-                    Está respondiendo: Equipo #{activeSpeaker.teamNumber} ·{" "}
-                    {activeSpeaker.playerName}
+              ) : isOtherTeamFloor && activeSpeaker ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3">
+                  <p className="font-display text-sm font-extrabold text-amber-950">
+                    ✋ ¡{activeSpeaker.playerName} (Equipo #
+                    {activeSpeaker.teamNumber}) tiene la palabra!
                   </p>
                   <p className="mt-0.5 text-[11px] text-amber-800">
-                    Si fallan pasa el turno — ¡pide la palabra para formarte!
+                    Si fallan, el micrófono se volverá a abrir al instante.
                   </p>
                 </div>
               ) : (

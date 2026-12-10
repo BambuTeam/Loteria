@@ -1617,7 +1617,9 @@ async function pickSmallestTeamForLatecomer(
   meta: GameMetadataItem
 ): Promise<TeamNumber | undefined> {
   const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-  let anyAssigned = Boolean(meta.modules?.guessSong?.teamsAssigned);
+  let anyAssigned =
+    meta.activeModule === "GUESS_SONG" ||
+    Boolean(meta.modules?.guessSong?.teamsAssigned);
 
   if (doc) {
     let lastKey: Record<string, unknown> | undefined;

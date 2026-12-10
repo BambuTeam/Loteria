@@ -44,6 +44,8 @@ import type {
   PartyModulesState,
   PlayerItem,
   RaffleParticipant,
+  SongAuditAction,
+  SongAuditEvent,
   TeamNumber,
   TriviaPlayerAnswer,
   TriviaQuestion,
@@ -157,6 +159,7 @@ async function persistMetadataModules(params: {
   meta: GameMetadataItem;
   activeModule?: ActiveModule;
   modules: PartyModulesState;
+  expectedUpdatedAt?: number;
 }): Promise<void> {
   const doc = getDynamoDocClient();
   const now = Date.now();
@@ -164,28 +167,151 @@ async function persistMetadataModules(params: {
     params.activeModule ?? normalizeActiveModule(params.meta.activeModule);
 
   if (doc) {
+    const useOptimisticLock = typeof params.expectedUpdatedAt === "number";
     await doc.send(
       new UpdateCommand({
         TableName: TABLE_NAME,
         Key: { PK: params.pk, SK: "METADATA" },
         UpdateExpression:
           "SET activeModule = :mod, modules = :modules, updatedAt = :now",
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression: useOptimisticLock
+          ? "attribute_exists(PK) AND updatedAt = :expectedUpdatedAt"
+          : "attribute_exists(PK)",
         ExpressionAttributeValues: {
           ":mod": nextActiveModule,
           ":modules": params.modules,
           ":now": now,
+          ...(useOptimisticLock
+            ? { ":expectedUpdatedAt": params.expectedUpdatedAt }
+            : {}),
         },
       })
     );
   } else {
-    getMemPartition(params.pk).set("METADATA", {
+    const partition = getMemPartition(params.pk);
+    const current = partition.get("METADATA") as GameMetadataItem | undefined;
+    if (
+      typeof params.expectedUpdatedAt === "number" &&
+      current &&
+      current.updatedAt !== params.expectedUpdatedAt
+    ) {
+      const err = new Error("ConditionalCheckFailedException");
+      err.name = "ConditionalCheckFailedException";
+      throw err;
+    }
+    partition.set("METADATA", {
       ...params.meta,
       activeModule: nextActiveModule,
       modules: params.modules,
       updatedAt: now,
     });
   }
+}
+
+function formatAuditTimeHHMMSS(timestampMs: number): string {
+  try {
+    return new Intl.DateTimeFormat("es-GT", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      timeZone: "America/Guatemala",
+    }).format(new Date(timestampMs));
+  } catch {
+    return new Date(timestampMs).toISOString().slice(11, 19);
+  }
+}
+
+function appendSongAuditEvent(
+  currentLog: SongAuditEvent[],
+  params: {
+    now: number;
+    songNumber: number;
+    songTitle: string;
+    action: SongAuditAction;
+    playerName?: string;
+    teamNumber?: TeamNumber;
+    pointsDelta: number;
+    note?: string;
+  }
+): SongAuditEvent[] {
+  const entry: SongAuditEvent = {
+    id: generateId("aud"),
+    timestamp: formatAuditTimeHHMMSS(params.now),
+    timestampMs: params.now,
+    songNumber: params.songNumber,
+    songTitle: params.songTitle,
+    action: params.action,
+    ...(params.playerName ? { playerName: params.playerName } : {}),
+    ...(params.teamNumber ? { teamNumber: params.teamNumber } : {}),
+    pointsDelta: params.pointsDelta,
+    ...(params.note ? { note: params.note } : {}),
+  };
+  return [...currentLog, entry].slice(-100);
+}
+
+async function autoAssignUnassignedPlayers(
+  pk: string,
+  players: PlayerItem[]
+): Promise<boolean> {
+  const unassigned = players.filter(
+    (p) => !p.teamNumber || p.teamNumber < 1 || p.teamNumber > 5
+  );
+  if (unassigned.length === 0) return false;
+
+  const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const p of players) {
+    if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
+      counts[p.teamNumber] += 1;
+    }
+  }
+
+  const assignments: Array<{ player: PlayerItem; teamNumber: TeamNumber }> = [];
+  for (const player of unassigned) {
+    let bestTeam: TeamNumber = 1;
+    let minCount = counts[1];
+    for (const t of TEAM_NUMBERS) {
+      if (counts[t] < minCount) {
+        minCount = counts[t];
+        bestTeam = t;
+      }
+    }
+    counts[bestTeam] += 1;
+    assignments.push({ player, teamNumber: bestTeam });
+  }
+
+  const doc = getDynamoDocClient();
+  const now = Date.now();
+  if (doc) {
+    for (let i = 0; i < assignments.length; i += 25) {
+      const batch = assignments.slice(i, i + 25);
+      await Promise.all(
+        batch.map(({ player, teamNumber }) =>
+          doc.send(
+            new UpdateCommand({
+              TableName: TABLE_NAME,
+              Key: { PK: pk, SK: player.SK },
+              UpdateExpression: "SET teamNumber = :tn, updatedAt = :now",
+              ExpressionAttributeValues: {
+                ":tn": teamNumber,
+                ":now": now,
+              },
+            })
+          )
+        )
+      );
+    }
+  } else {
+    const partition = getMemPartition(pk);
+    for (const { player, teamNumber } of assignments) {
+      partition.set(player.SK, {
+        ...player,
+        teamNumber,
+        updatedAt: now,
+      });
+    }
+  }
+  return true;
 }
 
 export async function setActiveModule(
@@ -195,12 +321,22 @@ export async function setActiveModule(
   if (!VALID_MODULES.has(activeModule)) {
     throw new Error(`Módulo inválido: ${String(activeModule)}`);
   }
-  const { cleanId, pk, meta } = await loadMetadataAndPlayers(gameId);
+  const { cleanId, pk, meta, players } = await loadMetadataAndPlayers(gameId);
   const modules = normalizePartyModules(meta.modules);
+  if (activeModule === "GUESS_SONG") {
+    const assignedAny = await autoAssignUnassignedPlayers(pk, players);
+    if (assignedAny || players.some((p) => Boolean(p.teamNumber))) {
+      modules.guessSong = {
+        ...modules.guessSong,
+        teamsAssigned: true,
+      };
+    }
+  }
   if (activeModule !== "GUESS_SONG" && modules.guessSong.audioCueSongId) {
     modules.guessSong = {
       ...modules.guessSong,
       audioStartedAt: null,
+      audioPlayNonce: null,
       audioCueSongId: null,
       audioCueAtMs: null,
       audioStoppedAtMs: Date.now(),
@@ -700,7 +836,9 @@ export async function assignTeamsToPlayers(
   modules.guessSong = {
     ...modules.guessSong,
     teamsAssigned: true,
+    buzzedBy: null,
     buzzQueue: [],
+    blockedTeamsForCurrentSong: [],
     dismissedTeams: [],
     winnerTeam: null,
   };
@@ -709,54 +847,129 @@ export async function assignTeamsToPlayers(
   return getGameState(cleanId, { includeAdminFields: true });
 }
 
+/**
+ * REASSIGN_PLAYER_TEAM (Admin):
+ * Moves a specific connected player to another team (1..5) in DynamoDB.
+ */
+export async function reassignPlayerTeam(params: {
+  gameId: string;
+  playerId: string;
+  teamNumber: TeamNumber;
+}): Promise<GameStateResponse> {
+  const tn = Math.floor(Number(params.teamNumber)) as TeamNumber;
+  if (!Number.isFinite(tn) || tn < 1 || tn > 5) {
+    throw new Error("El número de equipo debe estar entre 1 y 5.");
+  }
+  const { cleanId, pk, player } = await loadMetadataAndPlayer(
+    params.gameId,
+    params.playerId
+  );
+  const doc = getDynamoDocClient();
+  const now = Date.now();
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: player.SK },
+        UpdateExpression: "SET teamNumber = :tn, updatedAt = :now",
+        ExpressionAttributeValues: {
+          ":tn": tn,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    getMemPartition(pk).set(player.SK, {
+      ...player,
+      teamNumber: tn,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId, { includeAdminFields: true });
+}
+
+export type GuessSongAdminSubAction =
+  | "SELECT_SONG"
+  | "NEXT_SONG"
+  | "OPEN_BUZZ"
+  | "REVEAL_SONG"
+  | "REVEAL_AND_AWARD"
+  | "MARK_CORRECT"
+  | "REJECT_BUZZ_AND_REOPEN"
+  | "PASS_TURN"
+  | "TOGGLE_SAME_TEAM_RETRY"
+  | "PLAY_AUDIO_CUE"
+  | "STOP_AUDIO_CUE"
+  | "ADJUST_TEAM_SCORE"
+  | "RESET_SCORES";
+
 export async function runGuessSongAdminAction(params: {
   gameId: string;
-  subAction:
-    | "SELECT_SONG"
-    | "OPEN_BUZZ"
-    | "REVEAL_SONG"
-    | "MARK_CORRECT"
-    | "PASS_TURN"
-    | "PLAY_AUDIO_CUE"
-    | "STOP_AUDIO_CUE"
-    | "ADJUST_TEAM_SCORE"
-    | "RESET_SCORES";
+  subAction: GuessSongAdminSubAction;
   songIndex?: number;
   teamNumber?: TeamNumber;
   delta?: number;
+  allowSameTeamRetry?: boolean;
 }): Promise<GameStateResponse> {
-  const { cleanId, pk, meta } = await loadMetadataAndPlayers(params.gameId);
+  const { cleanId, pk, meta, players } = await loadMetadataAndPlayers(
+    params.gameId
+  );
   const modules = normalizePartyModules(meta.modules);
   const guessSong = {
     ...modules.guessSong,
     teamScores: { ...modules.guessSong.teamScores },
+    blockedTeamsForCurrentSong: [
+      ...(modules.guessSong.blockedTeamsForCurrentSong ?? []),
+    ],
+    dismissedTeams: [...(modules.guessSong.dismissedTeams ?? [])],
+    songAuditLog: [...(modules.guessSong.songAuditLog ?? [])],
   };
   const now = Date.now();
 
+  const currentSongMeta = () => {
+    const s = guessSong.songs[guessSong.currentSongIndex];
+    return {
+      songNumber: guessSong.currentSongIndex + 1,
+      songTitle: s?.title ?? `Canción #${guessSong.currentSongIndex + 1}`,
+    };
+  };
+
   switch (params.subAction) {
-    case "SELECT_SONG": {
+    case "SELECT_SONG":
+    case "NEXT_SONG": {
       const totalSongs = guessSong.songs.length;
       const idx =
-        typeof params.songIndex === "number"
-          ? Math.max(0, Math.min(totalSongs - 1, Math.floor(params.songIndex)))
-          : guessSong.currentSongIndex;
+        params.subAction === "NEXT_SONG"
+          ? Math.min(totalSongs - 1, guessSong.currentSongIndex + 1)
+          : typeof params.songIndex === "number"
+            ? Math.max(0, Math.min(totalSongs - 1, Math.floor(params.songIndex)))
+            : guessSong.currentSongIndex;
       guessSong.currentSongIndex = idx;
       guessSong.status = "WAITING";
       guessSong.openedAt = null;
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
       guessSong.audioStartedAt = null;
+      guessSong.audioPlayNonce = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
       guessSong.lastWrittenGuess = null;
+      guessSong.buzzedBy = null;
       guessSong.buzzQueue = [];
+      guessSong.blockedTeamsForCurrentSong = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
       break;
     }
 
     case "OPEN_BUZZ": {
+      const assignedAny = await autoAssignUnassignedPlayers(pk, players);
+      if (assignedAny || players.some((p) => Boolean(p.teamNumber))) {
+        guessSong.teamsAssigned = true;
+      }
       const totalSongs = guessSong.songs.length;
       if (typeof params.songIndex === "number") {
         guessSong.currentSongIndex = Math.max(
@@ -769,13 +982,23 @@ export async function runGuessSongAdminAction(params: {
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
       guessSong.audioStartedAt = null;
+      guessSong.audioPlayNonce = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
       guessSong.lastWrittenGuess = null;
+      guessSong.buzzedBy = null;
       guessSong.buzzQueue = [];
+      guessSong.blockedTeamsForCurrentSong = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
+      const metaInfo = currentSongMeta();
+      guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+        now,
+        ...metaInfo,
+        action: "OPENED",
+        pointsDelta: 0,
+      });
       break;
     }
 
@@ -786,22 +1009,33 @@ export async function runGuessSongAdminAction(params: {
         guessSong.revealedSongId = currentSong.id;
         guessSong.revealedAtMs = now;
         guessSong.audioStartedAt = now;
+        guessSong.audioPlayNonce = generateId("play");
         guessSong.audioCueSongId = currentSong.id;
         guessSong.audioCueAtMs = now;
       }
+      const metaInfo = currentSongMeta();
+      guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+        now,
+        ...metaInfo,
+        action: "REVEALED",
+        pointsDelta: 0,
+        note: "Revelada sin ganador",
+      });
       break;
     }
 
+    case "REVEAL_AND_AWARD":
     case "MARK_CORRECT": {
-      const head = guessSong.buzzQueue[0];
+      const head = guessSong.buzzedBy ?? guessSong.buzzQueue[0];
       const winningTeam = params.teamNumber ?? head?.teamNumber;
       if (!winningTeam || winningTeam < 1 || winningTeam > 5) {
         throw new Error(
-          "No hay un equipo en turno para asignar los puntos."
+          "Selecciona un equipo ganador (1 al 5) para asignar los puntos."
         );
       }
       const key = String(winningTeam) as "1" | "2" | "3" | "4" | "5";
-      const bonus = typeof params.delta === "number" ? Math.trunc(params.delta) : 100;
+      const bonus =
+        typeof params.delta === "number" ? Math.trunc(params.delta) : 100;
       guessSong.teamScores[key] = (guessSong.teamScores[key] ?? 0) + bonus;
       guessSong.winnerTeam = winningTeam;
       guessSong.status = "REVEALED";
@@ -810,30 +1044,63 @@ export async function runGuessSongAdminAction(params: {
         guessSong.revealedSongId = currentSong.id;
         guessSong.revealedAtMs = now;
         guessSong.audioStartedAt = now;
+        guessSong.audioPlayNonce = generateId("play");
         guessSong.audioCueSongId = currentSong.id;
         guessSong.audioCueAtMs = now;
+      }
+      const metaInfo = currentSongMeta();
+      guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+        now,
+        ...metaInfo,
+        action: "REVEALED",
+        playerName:
+          head && head.teamNumber === winningTeam ? head.playerName : undefined,
+        teamNumber: winningTeam,
+        pointsDelta: bonus,
+      });
+      break;
+    }
+
+    case "REJECT_BUZZ_AND_REOPEN":
+    case "PASS_TURN": {
+      const rejected = guessSong.buzzedBy ?? guessSong.buzzQueue[0] ?? null;
+      const blockedSet = new Set<TeamNumber>(
+        guessSong.blockedTeamsForCurrentSong
+      );
+      if (rejected?.teamNumber && !guessSong.allowSameTeamRetry) {
+        blockedSet.add(rejected.teamNumber);
+      }
+      const nextBlocked = Array.from(blockedSet);
+      guessSong.blockedTeamsForCurrentSong = nextBlocked;
+      guessSong.dismissedTeams = nextBlocked;
+      guessSong.buzzedBy = null;
+      guessSong.buzzQueue = [];
+      guessSong.lastWrittenGuess = null;
+      guessSong.status = "OPEN";
+
+      if (rejected) {
+        const metaInfo = currentSongMeta();
+        guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+          now,
+          ...metaInfo,
+          action: "REJECTED",
+          playerName: rejected.playerName,
+          teamNumber: rejected.teamNumber,
+          pointsDelta: 0,
+        });
       }
       break;
     }
 
-    case "PASS_TURN": {
-      if (guessSong.buzzQueue.length === 0) break;
-      const [removed, ...rest] = guessSong.buzzQueue;
-      const dismissedSet = new Set<TeamNumber>(guessSong.dismissedTeams);
-      if (removed?.teamNumber) {
-        dismissedSet.add(removed.teamNumber);
-      }
-      guessSong.dismissedTeams = Array.from(dismissedSet);
-      guessSong.lastWrittenGuess = null;
-
-      if (rest.length > 0) {
-        const baseTs = rest[0].timestampMs;
-        guessSong.buzzQueue = rest.map((entry) => ({
-          ...entry,
-          deltaMs: Math.max(0, entry.timestampMs - baseTs),
-        }));
-      } else {
-        guessSong.buzzQueue = [];
+    case "TOGGLE_SAME_TEAM_RETRY": {
+      const nextRetry =
+        typeof params.allowSameTeamRetry === "boolean"
+          ? params.allowSameTeamRetry
+          : !guessSong.allowSameTeamRetry;
+      guessSong.allowSameTeamRetry = nextRetry;
+      if (nextRetry) {
+        guessSong.blockedTeamsForCurrentSong = [];
+        guessSong.dismissedTeams = [];
       }
       break;
     }
@@ -847,6 +1114,7 @@ export async function runGuessSongAdminAction(params: {
       const targetSong = guessSong.songs[idx];
       if (!targetSong) throw new Error("Canción no encontrada.");
       guessSong.audioStartedAt = now;
+      guessSong.audioPlayNonce = generateId("play");
       guessSong.audioCueSongId = targetSong.id;
       guessSong.audioCueAtMs = now;
       break;
@@ -854,6 +1122,7 @@ export async function runGuessSongAdminAction(params: {
 
     case "STOP_AUDIO_CUE": {
       guessSong.audioStartedAt = null;
+      guessSong.audioPlayNonce = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
@@ -865,29 +1134,50 @@ export async function runGuessSongAdminAction(params: {
       if (!tn || tn < 1 || tn > 5 || typeof params.delta !== "number") {
         throw new Error("teamNumber (1-5) y delta son obligatorios.");
       }
+      const deltaInt = Math.trunc(params.delta);
       const key = String(tn) as "1" | "2" | "3" | "4" | "5";
-      guessSong.teamScores[key] = Math.max(
-        0,
-        (guessSong.teamScores[key] ?? 0) + Math.trunc(params.delta)
-      );
+      const prevScore = guessSong.teamScores[key] ?? 0;
+      const nextScore = Math.max(0, prevScore + deltaInt);
+      const actualDelta = nextScore - prevScore;
+      guessSong.teamScores[key] = nextScore;
+      const metaInfo = currentSongMeta();
+      guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+        now,
+        ...metaInfo,
+        action: "POINTS_ADJUSTED",
+        teamNumber: tn,
+        pointsDelta: actualDelta,
+        note: "Ajuste manual del coordinador",
+      });
       break;
     }
 
     case "RESET_SCORES": {
+      const metaInfo = currentSongMeta();
       guessSong.status = "WAITING";
       guessSong.currentSongIndex = 0;
       guessSong.openedAt = null;
       guessSong.revealedSongId = null;
       guessSong.revealedAtMs = null;
       guessSong.audioStartedAt = null;
+      guessSong.audioPlayNonce = null;
       guessSong.audioCueSongId = null;
       guessSong.audioCueAtMs = null;
       guessSong.audioStoppedAtMs = now;
       guessSong.lastWrittenGuess = null;
+      guessSong.buzzedBy = null;
       guessSong.buzzQueue = [];
+      guessSong.blockedTeamsForCurrentSong = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
       guessSong.teamScores = createEmptyTeamScores();
+      guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+        now,
+        ...metaInfo,
+        action: "RESET",
+        pointsDelta: 0,
+        note: "Reinicio de marcadores",
+      });
       break;
     }
   }
@@ -900,8 +1190,8 @@ export async function runGuessSongAdminAction(params: {
 /**
  * POST /api/game/guess-song:
  * Validates a written song title submitted by the team currently holding the floor
- * (`buzzQueue[0].teamNumber === player.teamNumber`).
- * On match: awards +100 pts to the team, reveals the song, and triggers synced chorus playback.
+ * (`buzzedBy.teamNumber === player.teamNumber`).
+ * On match: awards +100 pts to the team, reveals the song, logs audit, and triggers synced playback.
  */
 export async function submitWrittenSongGuess(params: {
   gameId: string;
@@ -926,16 +1216,17 @@ export async function submitWrittenSongGuess(params: {
   const guessSong = {
     ...modules.guessSong,
     teamScores: { ...modules.guessSong.teamScores },
+    songAuditLog: [...(modules.guessSong.songAuditLog ?? [])],
   };
 
   if (normalizeActiveModule(meta.activeModule) !== "GUESS_SONG") {
     throw new Error("El juego Adivina la Canción no está activo.");
   }
-  if (guessSong.status !== "OPEN") {
+  if (guessSong.status !== "BUZZED" && guessSong.status !== "OPEN") {
     throw new Error("Esta ronda ya no está recibiendo respuestas.");
   }
 
-  const activeSpeaker = guessSong.buzzQueue[0];
+  const activeSpeaker = guessSong.buzzedBy ?? guessSong.buzzQueue[0];
   if (!activeSpeaker || !player.teamNumber) {
     throw new Error("Primero pide la palabra para responder.");
   }
@@ -970,8 +1261,19 @@ export async function submitWrittenSongGuess(params: {
     guessSong.revealedSongId = currentSong.id;
     guessSong.revealedAtMs = now;
     guessSong.audioStartedAt = now;
+    guessSong.audioPlayNonce = generateId("play");
     guessSong.audioCueSongId = currentSong.id;
     guessSong.audioCueAtMs = now;
+    guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+      now,
+      songNumber: guessSong.currentSongIndex + 1,
+      songTitle: currentSong.title,
+      action: "REVEALED",
+      playerName: player.playerName,
+      teamNumber: player.teamNumber,
+      pointsDelta: 100,
+      note: "Acierto escrito verificado",
+    });
   }
 
   modules.guessSong = guessSong;
@@ -985,15 +1287,16 @@ export async function submitWrittenSongGuess(params: {
 
 /**
  * POST /api/game/buzz-song:
- * Adds the player's team to `guessSong.buzzQueue` if the round is OPEN,
- * preventing duplicate entries from the same `playerId` OR the same `teamNumber`
- * on the current song so distinct teams compete fairly.
+ * Atomic anti-collision buzzer using DynamoDB ConditionExpression (`updatedAt = :expectedUpdatedAt`).
+ * Only the first player to buzz while `status === "OPEN"` wins `buzzedBy` (`status = "BUZZED"`).
+ * Simultaneous callers receive the authoritative winning state without overwriting the winner.
  */
 export async function submitSongBuzz(params: {
   gameId: string;
   playerId: string;
 }): Promise<{
-  entry: GuessSongBuzzEntry;
+  wonTurn: boolean;
+  entry: GuessSongBuzzEntry | null;
   position: number;
   state: GameStateResponse;
 }> {
@@ -1010,30 +1313,38 @@ export async function submitSongBuzz(params: {
   const guessSong = {
     ...modules.guessSong,
     buzzQueue: [...modules.guessSong.buzzQueue],
+    blockedTeamsForCurrentSong: [
+      ...(modules.guessSong.blockedTeamsForCurrentSong ?? []),
+    ],
     dismissedTeams: [...modules.guessSong.dismissedTeams],
+    songAuditLog: [...(modules.guessSong.songAuditLog ?? [])],
   };
 
   if (normalizeActiveModule(meta.activeModule) !== "GUESS_SONG") {
     throw new Error("El juego Adivina la Canción no está activo.");
   }
+
+  // If another team already won the floor, return authoritative state cleanly without overwriting
+  if (guessSong.status === "BUZZED" || guessSong.buzzedBy) {
+    const winner = guessSong.buzzedBy ?? guessSong.buzzQueue[0] ?? null;
+    const isSamePlayer = winner?.playerId === player.playerId;
+    return {
+      wonTurn: isSamePlayer,
+      entry: winner,
+      position: isSamePlayer ? 1 : 2,
+      state: await getGameState(cleanId),
+    };
+  }
+
   if (guessSong.status !== "OPEN") {
     throw new Error(
       "El micrófono aún está cerrado. Espera la señal del organizador."
     );
   }
 
+  // Latecomer auto-assignment: assign to smallest team (1..5) whenever teamNumber is missing/invalid
   let teamNumber = player.teamNumber;
-
-  // If teams were already assigned and this player somehow lacks a team, auto-assign to smallest team
-  if (!teamNumber) {
-    const anyTeamExists =
-      guessSong.teamsAssigned || players.some((p) => Boolean(p.teamNumber));
-    if (!anyTeamExists) {
-      throw new Error(
-        "Aún no se han asignado equipos. Espera a que el organizador reparta los equipos del 1 al 5."
-      );
-    }
-
+  if (!teamNumber || teamNumber < 1 || teamNumber > 5) {
     const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     for (const p of players) {
       if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
@@ -1049,6 +1360,7 @@ export async function submitSongBuzz(params: {
       }
     }
     teamNumber = bestTeam;
+    guessSong.teamsAssigned = true;
 
     const doc = getDynamoDocClient();
     const nowAssign = Date.now();
@@ -1073,59 +1385,69 @@ export async function submitSongBuzz(params: {
     }
   }
 
-  // Prevent teams whose turn was already discarded on this song from jumping back in
-  if (guessSong.dismissedTeams.includes(teamNumber)) {
+  // Prevent teams blocked on this song from buzzing again (unless admin allowed same-team retry)
+  if (
+    !guessSong.allowSameTeamRetry &&
+    guessSong.blockedTeamsForCurrentSong.includes(teamNumber)
+  ) {
     throw new Error(
-      `El Equipo #${teamNumber} ya participó en esta canción. ¡Prepárense para la siguiente!`
+      `El Equipo #${teamNumber} ya intentó en esta canción. ¡Prepárense para la siguiente!`
     );
   }
 
-  // Deduplicate by playerId OR teamNumber so only one slot per team enters the queue
-  const existingIdx = guessSong.buzzQueue.findIndex(
-    (entry) =>
-      entry.playerId === player.playerId || entry.teamNumber === teamNumber
-  );
-  if (existingIdx >= 0) {
-    return {
-      entry: guessSong.buzzQueue[existingIdx],
-      position: existingIdx + 1,
-      state: await getGameState(cleanId),
-    };
-  }
-
   const now = Date.now();
-  const firstEntry = guessSong.buzzQueue[0];
-  const deltaMs = firstEntry ? Math.max(1, now - firstEntry.timestampMs) : 0;
-
   const newEntry: GuessSongBuzzEntry = {
     playerId: player.playerId,
     playerName: player.playerName,
     department: player.department,
     teamNumber,
     timestampMs: now,
-    deltaMs,
+    deltaMs: 0,
   };
 
-  const sortedQueue = [...guessSong.buzzQueue, newEntry].sort(
-    (a, b) => a.timestampMs - b.timestampMs
-  );
-  const baseTs = sortedQueue[0].timestampMs;
-  guessSong.buzzQueue = sortedQueue.map((entry) => ({
-    ...entry,
-    deltaMs: Math.max(0, entry.timestampMs - baseTs),
-  }));
+  const currentSong = guessSong.songs[guessSong.currentSongIndex];
+  guessSong.status = "BUZZED";
+  guessSong.buzzedBy = newEntry;
+  guessSong.buzzQueue = [newEntry];
+  guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
+    now,
+    songNumber: guessSong.currentSongIndex + 1,
+    songTitle:
+      currentSong?.title ?? `Canción #${guessSong.currentSongIndex + 1}`,
+    action: "BUZZED",
+    playerName: player.playerName,
+    teamNumber,
+    pointsDelta: 0,
+  });
 
   modules.guessSong = guessSong;
-  await persistMetadataModules({ pk, meta, modules });
 
-  const finalIdx = guessSong.buzzQueue.findIndex(
-    (e) => e.teamNumber === teamNumber
-  );
-  const finalEntry = guessSong.buzzQueue[finalIdx] ?? newEntry;
+  try {
+    await persistMetadataModules({
+      pk,
+      meta,
+      modules,
+      expectedUpdatedAt: meta.updatedAt,
+    });
+  } catch (err) {
+    // Atomic collision: another player wrote first in the same millisecond
+    if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+      const freshState = await getGameState(cleanId);
+      const freshBuzzed = freshState.metadata?.modules.guessSong.buzzedBy ?? null;
+      return {
+        wonTurn: freshBuzzed?.playerId === player.playerId,
+        entry: freshBuzzed,
+        position: freshBuzzed?.playerId === player.playerId ? 1 : 2,
+        state: freshState,
+      };
+    }
+    throw err;
+  }
 
   return {
-    entry: finalEntry,
-    position: finalIdx >= 0 ? finalIdx + 1 : 1,
+    wonTurn: true,
+    entry: newEntry,
+    position: 1,
     state: await getGameState(cleanId),
   };
 }
