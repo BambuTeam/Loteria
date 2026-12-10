@@ -571,37 +571,83 @@ function GuessSongProjectorView({
     soundEnabled,
   ]);
 
-  const podiumTop3 = useMemo(() => {
+  const podiumAll5 = useMemo(() => {
+    const liveMembersByTeam = (teamNum: TeamNumber) =>
+      players
+        .filter((p) => p.teamNumber === teamNum)
+        .map((p) => ({
+          playerId: p.playerId,
+          name: p.playerName,
+          playerName: p.playerName,
+          department: p.department || "",
+        }))
+        .sort((a, b) =>
+          a.playerName.localeCompare(b.playerName, "es", {
+            sensitivity: "base",
+          })
+        );
+
+    const mergeMembers = (
+      teamNum: TeamNumber,
+      stored?: Array<{
+        playerId: string;
+        name?: string;
+        playerName: string;
+        department: string;
+      }>
+    ) => {
+      const byId = new Map<
+        string,
+        { playerId: string; playerName: string; department: string }
+      >();
+      for (const m of stored ?? []) {
+        byId.set(m.playerId, {
+          playerId: m.playerId,
+          playerName: m.playerName || m.name || "",
+          department: m.department || "",
+        });
+      }
+      for (const m of liveMembersByTeam(teamNum)) {
+        byId.set(m.playerId, {
+          playerId: m.playerId,
+          playerName: m.playerName,
+          department: m.department,
+        });
+      }
+      return Array.from(byId.values()).sort((a, b) =>
+        a.playerName.localeCompare(b.playerName, "es", { sensitivity: "base" })
+      );
+    };
+
     if (guessSong.songPodium && guessSong.songPodium.length > 0) {
-      return guessSong.songPodium.slice(0, 3);
+      return guessSong.songPodium.map((entry, idx) => ({
+        ...entry,
+        place: (idx + 1) as 1 | 2 | 3 | 4 | 5,
+        members: mergeMembers(entry.teamNumber, entry.members),
+      }));
     }
+
     return TEAM_NUMBERS.map((num) => ({
       place: 1 as 1 | 2 | 3 | 4 | 5,
       teamNumber: num,
       score:
         guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ?? 0,
       roundsWon: 0,
-      members: players
-        .filter((p) => p.teamNumber === num)
-        .map((p) => ({
-          playerId: p.playerId,
-          playerName: p.playerName,
-          department: p.department,
-        })),
+      members: liveMembersByTeam(num),
     }))
       .sort((a, b) => b.score - a.score || a.teamNumber - b.teamNumber)
-      .slice(0, 3)
       .map((entry, idx) => ({
         ...entry,
-        place: (idx + 1) as 1 | 2 | 3,
+        place: (idx + 1) as 1 | 2 | 3 | 4 | 5,
       }));
   }, [guessSong.songPodium, guessSong.teamScores, players]);
 
   if (guessSong.songPodiumRevealed) {
-    // Olympic ordering: 2nd (Left), 1st (Center, tallest with crown), 3rd (Right)
-    const first = podiumTop3[0] ?? null;
-    const second = podiumTop3[1] ?? null;
-    const third = podiumTop3[2] ?? null;
+    // Olympic ordering: 2nd (Left), 1st (Center, highlighted with crown), 3rd (Right)
+    const first = podiumAll5[0] ?? null;
+    const second = podiumAll5[1] ?? null;
+    const third = podiumAll5[2] ?? null;
+    const honorableMentions = podiumAll5.slice(3, 5);
     const olympicColumns = [
       { entry: second, place: 2 as const },
       { entry: first, place: 1 as const },
@@ -615,23 +661,23 @@ function GuessSongProjectorView({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
         className={cn(
-          "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-between gap-3 py-1",
-          isExpanded ? "max-w-7xl" : "max-w-5xl"
+          "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-between gap-2.5 xl:gap-3.5",
+          isExpanded ? "max-w-[1600px]" : "max-w-5xl"
         )}
       >
         {/* Podium Hero Header */}
-        <div className="shrink-0 text-center">
-          <span className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/70 bg-amber-50/80 px-4 py-1 text-xs font-extrabold uppercase tracking-[0.16em] text-[#022C70]">
-            <Trophy className="h-4 w-4 text-[#D4AF37]" />
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 text-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/70 bg-amber-50/90 px-3.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#022C70]">
+            <Trophy className="h-3.5 w-3.5 text-[#D4AF37]" />
             Adivina la Canción · Resultados Oficiales
           </span>
-          <h1 className="mt-2 font-display text-3xl font-black tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+          <h1 className="font-display text-2xl font-black tracking-[-0.03em] text-slate-900 sm:text-3xl xl:text-4xl">
             🏆 Podio Final por Equipos
           </h1>
         </div>
 
-        {/* Olympic Podium Columns (2nd Left, 1st Giant Center, 3rd Right) */}
-        <div className="grid min-h-0 w-full flex-1 grid-cols-3 items-end gap-3 sm:gap-5 xl:gap-6">
+        {/* Olympic Podium Columns (2nd Left, 1st Giant Center, 3rd Right) — Full Unclipped Rosters */}
+        <div className="grid min-h-0 w-full flex-1 grid-cols-3 items-stretch gap-3 sm:gap-4 xl:gap-5">
           {olympicColumns.map(({ entry, place }) => {
             if (!entry) return <div key={place} />;
             const theme = TEAM_THEMES[entry.teamNumber];
@@ -643,102 +689,150 @@ function GuessSongProjectorView({
                 ? "🥈 2DO LUGAR"
                 : "🥉 3ER LUGAR";
 
+            const count = entry.members.length;
+            const showDept = count <= 8;
+            const gridLayoutClass =
+              count <= 4
+                ? "grid-cols-1 gap-1.5"
+                : count <= 10
+                  ? "grid-cols-2 gap-1.5"
+                  : count <= 16
+                    ? "grid-cols-2 xl:grid-cols-3 gap-1"
+                    : "flex flex-wrap justify-center gap-1";
+            const badgeTextClass =
+              count <= 4
+                ? "px-3 py-1.5 text-sm xl:text-base"
+                : count <= 10
+                  ? "px-2.5 py-1 text-xs xl:text-sm"
+                  : count <= 16
+                    ? "px-2 py-0.5 text-[11px] xl:text-xs"
+                    : "px-2 py-0.5 text-[10px] xl:text-[11px]";
+
             return (
               <motion.div
                 key={`podium-col-${place}-${entry.teamNumber}`}
-                initial={{ opacity: 0, y: 40, scale: 0.94 }}
+                initial={{ opacity: 0, y: 32, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{
-                  delay: isFirst ? 0.22 : isSecond ? 0.1 : 0.32,
+                  delay: isFirst ? 0.2 : isSecond ? 0.08 : 0.3,
                   type: "spring",
                   stiffness: 240,
                   damping: 22,
                 }}
                 className={cn(
-                  "flex flex-col justify-between overflow-hidden rounded-3xl border-2 bg-white shadow-card",
+                  "flex min-h-0 flex-col overflow-hidden rounded-3xl border-2 bg-white shadow-card",
                   isFirst
-                    ? "h-full max-h-[96%] border-[#D4AF37] bg-gradient-to-b from-amber-50/75 via-white to-white ring-4 ring-[#D4AF37]/20"
+                    ? "border-[#D4AF37] bg-gradient-to-b from-amber-50/75 via-white to-white ring-4 ring-[#D4AF37]/20"
                     : isSecond
-                      ? "h-[86%] border-slate-300 bg-gradient-to-b from-slate-50/90 via-white to-white"
-                      : "h-[78%] border-amber-200/80 bg-gradient-to-b from-orange-50/50 via-white to-white"
+                      ? "mt-2 border-slate-300 bg-gradient-to-b from-slate-50/90 via-white to-white xl:mt-3"
+                      : "mt-4 border-amber-200/80 bg-gradient-to-b from-orange-50/50 via-white to-white xl:mt-5"
                 )}
               >
                 {/* Top Accent Strip in Official Team Color */}
-                <div className={cn("h-2.5 w-full shrink-0", theme.solidBg)} />
+                <div
+                  className={cn(
+                    "w-full shrink-0",
+                    isFirst ? "h-3" : "h-2",
+                    theme.solidBg
+                  )}
+                />
 
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-between px-3 py-3 text-center sm:px-5 sm:py-4">
-                  <div className="flex flex-col items-center">
-                    {isFirst && (
-                      <motion.div
-                        animate={{ y: [0, -5, 0], rotate: [-3, 3, -3] }}
-                        transition={{
-                          duration: 2.4,
-                          repeat: Infinity,
-                          ease: "easeInOut",
-                        }}
-                        className="mb-1 text-4xl leading-none xl:text-5xl"
-                        aria-hidden="true"
+                <div className="flex min-h-0 flex-1 flex-col items-center px-3 py-2.5 text-center sm:px-4 sm:py-3">
+                  {/* Compact Score & Medal Header */}
+                  <div className="flex shrink-0 flex-col items-center">
+                    <div className="flex items-center gap-2">
+                      {isFirst && (
+                        <motion.span
+                          animate={{ y: [0, -4, 0], rotate: [-4, 4, -4] }}
+                          transition={{
+                            duration: 2.4,
+                            repeat: Infinity,
+                            ease: "easeInOut",
+                          }}
+                          className="text-2xl leading-none xl:text-3xl"
+                          aria-hidden="true"
+                        >
+                          👑
+                        </motion.span>
+                      )}
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-3 py-0.5 font-display text-xs font-black uppercase tracking-[0.1em] xl:text-sm",
+                          isFirst
+                            ? "bg-[#D4AF37]/25 text-[#92400E]"
+                            : isSecond
+                              ? "bg-slate-200/80 text-slate-700"
+                              : "bg-amber-100/80 text-amber-900"
+                        )}
                       >
-                        👑
-                      </motion.div>
-                    )}
-
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full px-3 py-1 font-display text-xs font-black uppercase tracking-[0.12em] xl:text-sm",
-                        isFirst
-                          ? "bg-[#D4AF37]/20 text-[#92400E]"
-                          : isSecond
-                            ? "bg-slate-200/80 text-slate-700"
-                            : "bg-amber-100/80 text-amber-900"
-                      )}
-                    >
-                      {medalLabel}
-                    </span>
-
-                    <div
-                      className={cn(
-                        "mt-2.5 inline-flex items-center justify-center rounded-2xl px-4 py-1.5 font-display font-extrabold text-white shadow-soft",
-                        theme.solidBg,
-                        isFirst
-                          ? "text-xl sm:text-2xl xl:text-3xl"
-                          : "text-base sm:text-xl xl:text-2xl"
-                      )}
-                    >
-                      Equipo #{entry.teamNumber}
+                        {medalLabel}
+                      </span>
                     </div>
 
-                    <p
-                      className={cn(
-                        "mt-2 font-display font-black tabular-nums tracking-[-0.03em] text-slate-900",
-                        isFirst
-                          ? "text-4xl sm:text-5xl xl:text-6xl"
-                          : "text-3xl sm:text-4xl xl:text-5xl"
-                      )}
-                    >
-                      {entry.score}{" "}
-                      <span className="text-base font-bold text-slate-400 xl:text-lg">
-                        pts
+                    <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+                      <span
+                        className={cn(
+                          "inline-flex items-center justify-center rounded-xl px-3.5 py-1 font-display font-extrabold text-white shadow-soft",
+                          theme.solidBg,
+                          isFirst
+                            ? "text-lg sm:text-xl xl:text-2xl"
+                            : "text-base sm:text-lg xl:text-xl"
+                        )}
+                      >
+                        Equipo #{entry.teamNumber}
                       </span>
-                    </p>
+                      <span
+                        className={cn(
+                          "font-display font-black tabular-nums tracking-[-0.03em] text-slate-900",
+                          isFirst
+                            ? "text-3xl sm:text-4xl xl:text-5xl"
+                            : "text-2xl sm:text-3xl xl:text-4xl"
+                        )}
+                      >
+                        {entry.score}
+                        <span className="ml-1 text-sm font-bold text-slate-400">
+                          pts
+                        </span>
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Teammates Pills so everyone knows to come forward */}
-                  <div className="mt-2.5 w-full min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-200/75 bg-[#F8FAFC]/90 p-2.5">
-                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-                      Integrantes ({entry.members.length})
+                  {/* Full Unclipped Roster of EVERY Teammate */}
+                  <div className="mt-2.5 flex min-h-0 w-full flex-1 flex-col justify-center rounded-2xl border border-slate-200/80 bg-[#F8FAFC]/95 p-2.5">
+                    <p className="mb-1.5 shrink-0 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                      Integrantes ({count})
                     </p>
-                    {entry.members.length === 0 ? (
-                      <p className="text-xs text-slate-400">Sin integrantes</p>
+                    {count === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        Sin integrantes asignados
+                      </p>
                     ) : (
-                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      <div
+                        className={cn(
+                          "w-full",
+                          count <= 16 ? "grid" : "",
+                          gridLayoutClass
+                        )}
+                      >
                         {entry.members.map((m) => (
-                          <span
+                          <div
                             key={m.playerId}
-                            className="inline-flex max-w-full items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-sans text-xs font-bold text-slate-800 shadow-2xs xl:text-sm"
+                            className={cn(
+                              "flex flex-col items-center justify-center rounded-xl border border-slate-200/90 bg-white text-center shadow-2xs",
+                              badgeTextClass
+                            )}
                           >
-                            <span className="truncate">{m.playerName}</span>
-                          </span>
+                            <span className="break-words font-sans font-bold leading-tight text-slate-900">
+                              {m.playerName}
+                            </span>
+                            {showDept &&
+                              m.department &&
+                              m.department !== "General" && (
+                                <span className="mt-0.5 text-[10px] font-medium leading-none text-slate-500">
+                                  {m.department}
+                                </span>
+                              )}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -748,6 +842,67 @@ function GuessSongProjectorView({
             );
           })}
         </div>
+
+        {/* 4th & 5th Place Honorable Mention Strip — Every Participant Visible */}
+        {honorableMentions.length > 0 && (
+          <div className="grid w-full shrink-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {honorableMentions.map((entry) => {
+              const theme = TEAM_THEMES[entry.teamNumber];
+              return (
+                <div
+                  key={`honorable-${entry.teamNumber}`}
+                  className="flex flex-col gap-1.5 rounded-2xl border border-slate-200/90 bg-[#F8FAFC] px-3.5 py-2 text-left shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-md bg-slate-200/90 px-2 py-0.5 font-display text-[11px] font-extrabold uppercase text-slate-700">
+                        {entry.place}° Lugar
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-md px-2 py-0.5 font-display text-[11px] font-extrabold text-white",
+                          theme.solidBg
+                        )}
+                      >
+                        Equipo #{entry.teamNumber}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        ({entry.members.length}{" "}
+                        {entry.members.length === 1
+                          ? "integrante"
+                          : "integrantes"}
+                        )
+                      </span>
+                    </div>
+                    <span className="font-display text-base font-extrabold tabular-nums text-slate-900">
+                      {entry.score}{" "}
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        pts
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {entry.members.length === 0 ? (
+                      <span className="text-[11px] text-slate-400">
+                        Sin integrantes asignados
+                      </span>
+                    ) : (
+                      entry.members.map((m) => (
+                        <span
+                          key={m.playerId}
+                          className="inline-flex items-center rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 font-sans text-[11px] font-semibold leading-tight text-slate-800 xl:text-xs"
+                        >
+                          {m.playerName}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </motion.div>
     );
   }

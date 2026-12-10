@@ -945,10 +945,16 @@ function computeGuessSongTeamRanking(
     if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
       membersByTeam[p.teamNumber].push({
         playerId: p.playerId,
+        name: p.playerName,
         playerName: p.playerName,
-        department: p.department,
+        department: p.department || "",
       });
     }
+  }
+  for (const t of TEAM_NUMBERS) {
+    membersByTeam[t].sort((a, b) =>
+      a.playerName.localeCompare(b.playerName, "es", { sensitivity: "base" })
+    );
   }
 
   const ranked = TEAM_NUMBERS.map((teamNumber) => ({

@@ -154,6 +154,7 @@ export interface SongAuditEvent {
 
 export interface SongPodiumMember {
   playerId: string;
+  name?: string;
   playerName: string;
   department: string;
 }
