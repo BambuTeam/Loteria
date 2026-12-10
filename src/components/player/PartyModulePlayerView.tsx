@@ -238,15 +238,17 @@ export function PartyModulePlayerView({
         ? "Mira la pantalla principal · El animador iniciará pronto"
         : "Responde rápido para ganar más puntos"
       : activeModule === "GUESS_SONG"
-        ? !teamNumber
-          ? "Mira la pantalla · Pronto te asignaremos tu equipo del 1 al 5"
-          : modules.guessSong.status === "BUZZED" && modules.guessSong.buzzedBy
-            ? `✋ ¡${modules.guessSong.buzzedBy.playerName} (Equipo #${modules.guessSong.buzzedBy.teamNumber}) tiene la palabra!`
-            : modules.guessSong.status === "OPEN"
-              ? "¡Si tu equipo sabe la canción, pide la palabra!"
-              : modules.guessSong.status === "REVEALED"
-                ? "Canción revelada · Prepárate para la siguiente"
-                : "Mira las pistas en pantalla con tu equipo"
+        ? modules.guessSong.songPodiumRevealed
+          ? "🏆 ¡Podio Final de Adivina la Canción publicado!"
+          : !teamNumber
+            ? "Mira la pantalla · Pronto te asignaremos tu equipo del 1 al 5"
+            : modules.guessSong.status === "BUZZED" && modules.guessSong.buzzedBy
+              ? `✋ ¡${modules.guessSong.buzzedBy.playerName} (Equipo #${modules.guessSong.buzzedBy.teamNumber}) tiene la palabra!`
+              : modules.guessSong.status === "OPEN"
+                ? "¡Si tu equipo sabe la canción, pide la palabra!"
+                : modules.guessSong.status === "REVEALED"
+                  ? "Canción revelada · Prepárate para la siguiente"
+                  : "Mira las pistas en pantalla con tu equipo"
         : "Mira la pantalla principal · Tu boleto está participando";
 
   return (
@@ -704,6 +706,7 @@ function GuessSongPlayerControl({
   const [writtenAnswer, setWrittenAnswer] = useState("");
   const [writtenFeedback, setWrittenFeedback] = useState<string | null>(null);
   const celebratedWinRef = useRef<string | null>(null);
+  const celebratedPodiumRef = useRef<number | null>(null);
   const lastBuzzedChimeRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -804,6 +807,155 @@ function GuessSongPlayerControl({
     isBlocked ||
     buzzedLocally ||
     submitting;
+
+  const podiumList = useMemo(() => {
+    if (guessSong.songPodium && guessSong.songPodium.length > 0) {
+      return guessSong.songPodium;
+    }
+    return ([1, 2, 3, 4, 5] as TeamNumber[])
+      .map((num) => ({
+        place: 1 as 1 | 2 | 3 | 4 | 5,
+        teamNumber: num,
+        score:
+          guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ?? 0,
+        roundsWon: 0,
+        members: [],
+      }))
+      .sort((a, b) => b.score - a.score || a.teamNumber - b.teamNumber)
+      .map((entry, idx) => ({
+        ...entry,
+        place: (idx + 1) as 1 | 2 | 3 | 4 | 5,
+      }));
+  }, [guessSong.songPodium, guessSong.teamScores]);
+
+  const myTeamPodiumEntry = useMemo(
+    () =>
+      teamNumber
+        ? podiumList.find((e) => e.teamNumber === teamNumber) ?? null
+        : null,
+    [podiumList, teamNumber]
+  );
+
+  // Celebrate on phone if my team finished in the Top 3 when final podium is revealed
+  useEffect(() => {
+    if (
+      guessSong.songPodiumRevealed &&
+      guessSong.songPodiumRevealedAtMs &&
+      celebratedPodiumRef.current !== guessSong.songPodiumRevealedAtMs
+    ) {
+      celebratedPodiumRef.current = guessSong.songPodiumRevealedAtMs;
+      if (myTeamPodiumEntry && myTeamPodiumEntry.place <= 3) {
+        fireWinnerConfetti("mobile");
+        playWinnerFanfare(true);
+        triggerHaptic([70, 40, 120]);
+      }
+    }
+  }, [
+    guessSong.songPodiumRevealed,
+    guessSong.songPodiumRevealedAtMs,
+    myTeamPodiumEntry,
+  ]);
+
+  if (guessSong.songPodiumRevealed) {
+    const myPlace = myTeamPodiumEntry?.place ?? null;
+    const isTop3 = myPlace !== null && myPlace <= 3;
+    const medalIcon =
+      myPlace === 1 ? "🥇" : myPlace === 2 ? "🥈" : myPlace === 3 ? "🥉" : "🎵";
+
+    return (
+      <div className="space-y-4">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className={cn(
+            "rounded-3xl border-2 bg-white p-6 text-center shadow-card",
+            myPlace === 1
+              ? "border-[#D4AF37] bg-gradient-to-b from-amber-50/70 to-white"
+              : isTop3
+                ? "border-emerald-300 bg-gradient-to-b from-emerald-50/45 to-white"
+                : "border-slate-200"
+          )}
+        >
+          <div className="text-5xl leading-none" aria-hidden="true">
+            {myPlace === 1 ? "👑" : medalIcon}
+          </div>
+          <p className="mt-3 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">
+            Podio Final · Adivina la Canción
+          </p>
+
+          {teamNumber && myTeamPodiumEntry ? (
+            <>
+              <div
+                className={cn(
+                  "mx-auto mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-1 font-display text-xs font-extrabold uppercase text-white",
+                  TEAM_THEMES[teamNumber].solidBg
+                )}
+              >
+                Equipo #{teamNumber}
+              </div>
+              <h2 className="mt-3 font-display text-2xl font-black tracking-[-0.02em] text-slate-900">
+                ¡Tu Equipo #{teamNumber} quedó en {myTeamPodiumEntry.place}°
+                Lugar con {myTeamPodiumEntry.score} pts!
+              </h2>
+              {isTop3 && (
+                <p className="mt-1.5 text-sm font-semibold text-emerald-700">
+                  ¡Felicidades! Pasen al frente a recibir su premio.
+                </p>
+              )}
+            </>
+          ) : (
+            <h2 className="mt-2 font-display text-2xl font-extrabold text-slate-900">
+              Resultados Oficiales
+            </h2>
+          )}
+        </motion.div>
+
+        {/* Compact Top 3 Summary on Mobile */}
+        <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-soft">
+          <p className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+            Top 3 Equipos
+          </p>
+          <div className="space-y-2">
+            {podiumList.slice(0, 3).map((entry) => {
+              const t = TEAM_THEMES[entry.teamNumber];
+              const m =
+                entry.place === 1 ? "🥇" : entry.place === 2 ? "🥈" : "🥉";
+              const isMine = teamNumber === entry.teamNumber;
+              return (
+                <div
+                  key={entry.teamNumber}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5",
+                    isMine
+                      ? `${t.border} ${t.softBg}`
+                      : "border-slate-200/80 bg-[#F8FAFC]"
+                  )}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xl leading-none">{m}</span>
+                    <span
+                      className={cn(
+                        "rounded-lg px-2.5 py-0.5 font-display text-xs font-extrabold text-white",
+                        t.solidBg
+                      )}
+                    >
+                      Equipo #{entry.teamNumber}
+                    </span>
+                    <span className="text-xs font-bold text-slate-600">
+                      {entry.place}° Lugar
+                    </span>
+                  </div>
+                  <span className="font-display text-base font-extrabold tabular-nums text-slate-900">
+                    {entry.score} pts
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

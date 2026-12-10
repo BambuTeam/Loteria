@@ -46,9 +46,12 @@ import type {
   RaffleParticipant,
   SongAuditAction,
   SongAuditEvent,
+  SongPodiumEntry,
   TeamNumber,
+  TeamScoresMap,
   TriviaPlayerAnswer,
   TriviaQuestion,
+  WinnerPlace,
 } from "@/types/game";
 
 const VALID_MODULES = new Set<ActiveModule>([
@@ -900,10 +903,73 @@ export type GuessSongAdminSubAction =
   | "REJECT_BUZZ_AND_REOPEN"
   | "PASS_TURN"
   | "TOGGLE_SAME_TEAM_RETRY"
+  | "SHOW_SONG_PODIUM"
+  | "HIDE_SONG_PODIUM"
   | "PLAY_AUDIO_CUE"
   | "STOP_AUDIO_CUE"
   | "ADJUST_TEAM_SCORE"
   | "RESET_SCORES";
+
+function computeGuessSongTeamRanking(
+  teamScores: TeamScoresMap,
+  auditLog: SongAuditEvent[],
+  players: PlayerItem[]
+): SongPodiumEntry[] {
+  const roundsWonByTeam: Record<TeamNumber, number> = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+  };
+  for (const ev of auditLog) {
+    if (
+      ev.action === "REVEALED" &&
+      ev.pointsDelta > 0 &&
+      ev.teamNumber &&
+      ev.teamNumber >= 1 &&
+      ev.teamNumber <= 5
+    ) {
+      roundsWonByTeam[ev.teamNumber] += 1;
+    }
+  }
+
+  const membersByTeam: Record<TeamNumber, SongPodiumEntry["members"]> = {
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+  };
+  for (const p of players) {
+    if (p.teamNumber && p.teamNumber >= 1 && p.teamNumber <= 5) {
+      membersByTeam[p.teamNumber].push({
+        playerId: p.playerId,
+        playerName: p.playerName,
+        department: p.department,
+      });
+    }
+  }
+
+  const ranked = TEAM_NUMBERS.map((teamNumber) => ({
+    teamNumber,
+    score:
+      Number(
+        teamScores[String(teamNumber) as "1" | "2" | "3" | "4" | "5"] ?? 0
+      ) || 0,
+    roundsWon: roundsWonByTeam[teamNumber],
+    members: membersByTeam[teamNumber],
+  })).sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.roundsWon !== a.roundsWon) return b.roundsWon - a.roundsWon;
+    return a.teamNumber - b.teamNumber;
+  });
+
+  return ranked.map((entry, idx) => ({
+    ...entry,
+    place: (idx + 1) as 1 | 2 | 3 | 4 | 5,
+  }));
+}
 
 export async function runGuessSongAdminAction(params: {
   gameId: string;
@@ -962,6 +1028,7 @@ export async function runGuessSongAdminAction(params: {
       guessSong.blockedTeamsForCurrentSong = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
+      guessSong.songPodiumRevealed = false;
       break;
     }
 
@@ -992,6 +1059,7 @@ export async function runGuessSongAdminAction(params: {
       guessSong.blockedTeamsForCurrentSong = [];
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
+      guessSong.songPodiumRevealed = false;
       const metaInfo = currentSongMeta();
       guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
         now,
@@ -1105,6 +1173,74 @@ export async function runGuessSongAdminAction(params: {
       break;
     }
 
+    case "SHOW_SONG_PODIUM": {
+      const ranking = computeGuessSongTeamRanking(
+        guessSong.teamScores,
+        guessSong.songAuditLog,
+        players
+      );
+      guessSong.songPodium = ranking;
+      guessSong.songPodiumRevealed = true;
+      guessSong.songPodiumRevealedAtMs = now;
+      guessSong.audioStartedAt = null;
+      guessSong.audioPlayNonce = null;
+      guessSong.audioCueSongId = null;
+      guessSong.audioCueAtMs = null;
+      guessSong.audioStoppedAtMs = now;
+
+      // Save Top 3 group podium summary in EVENT#TRITECH_LOTERIA (Admin "Ganadores" tab)
+      const top3 = ranking.slice(0, 3);
+      const doc = getDynamoDocClient();
+      const placeLabels: Record<1 | 2 | 3, string> = {
+        1: "1er Lugar",
+        2: "2do Lugar",
+        3: "3er Lugar",
+      };
+
+      for (const entry of top3) {
+        const place = entry.place as WinnerPlace;
+        const memberNames =
+          entry.members.length > 0
+            ? entry.members.map((m) => m.playerName).join(", ")
+            : "Sin integrantes asignados";
+        const sk = `WINNER#GUESS_SONG#${cleanId}#P${place}`;
+        const historicalRecord: HistoricalWinnerItem = {
+          PK: EVENT_WINNERS_PK,
+          SK: sk,
+          entityType: "HISTORICAL_WINNER",
+          playerId: `team-${entry.teamNumber}`,
+          playerName: `Equipo #${entry.teamNumber} (${entry.score} pts)`,
+          department: memberNames.slice(0, 220),
+          gameId: cleanId,
+          roundNumber: Number(meta.roundNumber ?? 1),
+          winMode: meta.winMode ?? "FULL_CARD",
+          cartonNumber: entry.teamNumber,
+          place,
+          wonAt: new Date(now - (place - 1)).toISOString(),
+          prizeDelivered: false,
+          sourceModule: "GUESS_SONG",
+          prizeLabel: `Adivina la Canción · ${placeLabels[place]}`,
+        };
+
+        if (doc) {
+          await doc.send(
+            new PutCommand({
+              TableName: TABLE_NAME,
+              Item: historicalRecord,
+            })
+          );
+        } else {
+          getMemPartition(EVENT_WINNERS_PK).set(sk, historicalRecord);
+        }
+      }
+      break;
+    }
+
+    case "HIDE_SONG_PODIUM": {
+      guessSong.songPodiumRevealed = false;
+      break;
+    }
+
     case "PLAY_AUDIO_CUE": {
       const totalSongs = guessSong.songs.length;
       const idx =
@@ -1149,6 +1285,13 @@ export async function runGuessSongAdminAction(params: {
         pointsDelta: actualDelta,
         note: "Ajuste manual del coordinador",
       });
+      if (guessSong.songPodiumRevealed) {
+        guessSong.songPodium = computeGuessSongTeamRanking(
+          guessSong.teamScores,
+          guessSong.songAuditLog,
+          players
+        );
+      }
       break;
     }
 
@@ -1171,6 +1314,9 @@ export async function runGuessSongAdminAction(params: {
       guessSong.dismissedTeams = [];
       guessSong.winnerTeam = null;
       guessSong.teamScores = createEmptyTeamScores();
+      guessSong.songPodiumRevealed = false;
+      guessSong.songPodium = [];
+      guessSong.songPodiumRevealedAtMs = null;
       guessSong.songAuditLog = appendSongAuditEvent(guessSong.songAuditLog, {
         now,
         ...metaInfo,

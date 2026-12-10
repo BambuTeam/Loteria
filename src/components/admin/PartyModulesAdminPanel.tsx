@@ -1191,6 +1191,43 @@ function GuessSongAdminSection({
     [teamMembers]
   );
 
+  const hasAnyTeamScore = useMemo(
+    () =>
+      TEAM_NUMBERS.some(
+        (num) =>
+          (guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ??
+            0) > 0
+      ),
+    [guessSong.teamScores]
+  );
+  const canRevealPodium =
+    hasAnyTeamScore ||
+    guessSong.currentSongIndex >= guessSong.songs.length - 1;
+
+  const podiumTop3 = useMemo(() => {
+    if (guessSong.songPodium && guessSong.songPodium.length > 0) {
+      return guessSong.songPodium.slice(0, 3);
+    }
+    return TEAM_NUMBERS.map((num) => ({
+      place: 1 as 1 | 2 | 3 | 4 | 5,
+      teamNumber: num,
+      score:
+        guessSong.teamScores[String(num) as "1" | "2" | "3" | "4" | "5"] ?? 0,
+      roundsWon: 0,
+      members: teamMembers[num].map((m) => ({
+        playerId: m.playerId,
+        playerName: m.playerName,
+        department: m.department,
+      })),
+    }))
+      .sort((a, b) => b.score - a.score || a.teamNumber - b.teamNumber)
+      .slice(0, 3)
+      .map((entry, idx) => ({
+        ...entry,
+        place: (idx + 1) as 1 | 2 | 3,
+      }));
+  }, [guessSong.songPodium, guessSong.teamScores, teamMembers]);
+
   const hasTeamsReady = guessSong.teamsAssigned || totalAssigned > 0;
   const activeStep: 1 | 2 | 3 = !hasTeamsReady
     ? 1
@@ -1230,6 +1267,43 @@ function GuessSongAdminSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {guessSong.songPodiumRevealed ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "HIDE_SONG_PODIUM",
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-[#022C70] bg-white px-4 py-2 font-display text-xs font-extrabold text-[#022C70] shadow-soft transition hover:bg-blue-50 disabled:opacity-50"
+              >
+                ↩ Volver a las Canciones
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || !canRevealPodium}
+                onClick={() => {
+                  stopAdminAudio();
+                  void onAdminAction({
+                    action: "GUESS_SONG_ACTION",
+                    subAction: "SHOW_SONG_PODIUM",
+                  });
+                }}
+                title={
+                  canRevealPodium
+                    ? "Proyectar el Podio Final (1°, 2° y 3° lugar) en /proyector y celulares"
+                    : "Disponible cuando al menos un equipo sume puntos o al llegar a la canción 12"
+                }
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 px-4 py-2 font-display text-xs font-extrabold text-white shadow-soft transition hover:brightness-105 disabled:opacity-45"
+              >
+                <Trophy className="h-4 w-4" />
+                🏆 Ver Podio Final (1°, 2° y 3°)
+              </button>
+            )}
+
             <button
               type="button"
               disabled={busy || players.length === 0}
@@ -1486,6 +1560,88 @@ function GuessSongAdminSection({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Compact Top 3 Team Podium Preview when Active */}
+          {guessSong.songPodiumRevealed && (
+            <div className="mt-4 rounded-2xl border-2 border-[#D4AF37]/75 bg-gradient-to-b from-amber-50/60 to-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-[#D97706]" />
+                  <h3 className="font-display text-xs font-extrabold uppercase tracking-[0.12em] text-[#022C70]">
+                    Podio Final Proyectado en Vivo · Top 3 Equipos
+                  </h3>
+                </div>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                  Guardado en pestaña Ganadores
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {podiumTop3.map((entry) => {
+                  const theme = TEAM_THEMES[entry.teamNumber];
+                  const medal =
+                    entry.place === 1
+                      ? "🥇 1° Lugar"
+                      : entry.place === 2
+                        ? "🥈 2° Lugar"
+                        : "🥉 3° Lugar";
+                  return (
+                    <div
+                      key={entry.teamNumber}
+                      className={cn(
+                        "rounded-2xl border-2 p-3",
+                        entry.place === 1
+                          ? "border-[#D4AF37] bg-amber-50/50"
+                          : "border-slate-200 bg-white"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-extrabold text-slate-800">
+                          {medal}
+                        </span>
+                        <span
+                          className={cn(
+                            "rounded-md px-2 py-0.5 font-display text-[10px] font-extrabold text-white",
+                            theme.solidBg
+                          )}
+                        >
+                          Equipo #{entry.teamNumber}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 font-display text-xl font-black tabular-nums text-slate-900">
+                        {entry.score}{" "}
+                        <span className="text-xs font-semibold text-slate-400">
+                          pts
+                        </span>
+                        {entry.roundsWon > 0 && (
+                          <span className="ml-2 text-[11px] font-medium text-slate-500">
+                            · {entry.roundsWon}{" "}
+                            {entry.roundsWon === 1 ? "ronda" : "rondas"}
+                          </span>
+                        )}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {entry.members.length === 0 ? (
+                          <span className="text-[11px] text-slate-400">
+                            Sin integrantes
+                          </span>
+                        ) : (
+                          entry.members.map((m) => (
+                            <span
+                              key={m.playerId}
+                              className="rounded-full border border-slate-200 bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+                            >
+                              {m.playerName}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

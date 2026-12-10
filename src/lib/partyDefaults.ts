@@ -159,6 +159,9 @@ export function createDefaultPartyModules(): PartyModulesState {
       teamsAssigned: false,
       teamScores: createEmptyTeamScores(),
       songAuditLog: [],
+      songPodiumRevealed: false,
+      songPodium: [],
+      songPodiumRevealedAtMs: null,
     },
     raffle: {
       status: "IDLE",
@@ -307,6 +310,11 @@ export function normalizePartyModules(
       songAuditLog: Array.isArray(rawGuessSong?.songAuditLog)
         ? rawGuessSong.songAuditLog.slice(-100)
         : [],
+      songPodiumRevealed: Boolean(rawGuessSong?.songPodiumRevealed),
+      songPodium: Array.isArray(rawGuessSong?.songPodium)
+        ? rawGuessSong.songPodium
+        : [],
+      songPodiumRevealedAtMs: rawGuessSong?.songPodiumRevealedAtMs ?? null,
     },
     raffle: {
       ...defaults.raffle,

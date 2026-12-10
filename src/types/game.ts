@@ -152,6 +152,20 @@ export interface SongAuditEvent {
   note?: string;
 }
 
+export interface SongPodiumMember {
+  playerId: string;
+  playerName: string;
+  department: string;
+}
+
+export interface SongPodiumEntry {
+  place: 1 | 2 | 3 | 4 | 5;
+  teamNumber: TeamNumber;
+  score: number;
+  roundsWon: number;
+  members: SongPodiumMember[];
+}
+
 export interface GuessSongModuleState {
   status: "WAITING" | "OPEN" | "BUZZED" | "REVEALED";
   currentSongIndex: number;
@@ -174,6 +188,9 @@ export interface GuessSongModuleState {
   teamsAssigned: boolean;
   teamScores: TeamScoresMap;
   songAuditLog: SongAuditEvent[];
+  songPodiumRevealed: boolean;
+  songPodium: SongPodiumEntry[];
+  songPodiumRevealedAtMs: number | null;
 }
 
 export interface RaffleParticipant {

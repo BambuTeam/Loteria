@@ -506,18 +506,28 @@ export function LiveSidebarMonitor({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-[#022C70] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
-                              {formatCardNumber(item.cartonNumber)}
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white",
+                                item.sourceModule === "GUESS_SONG"
+                                  ? "bg-[#D97706]"
+                                  : "bg-[#022C70]"
+                              )}
+                            >
+                              {item.sourceModule === "GUESS_SONG"
+                                ? `${item.place}°`
+                                : formatCardNumber(item.cartonNumber)}
                             </span>
                             <p className="truncate font-display text-xs font-bold text-slate-900">
                               {item.playerName}
                             </p>
                           </div>
                           <p className="mt-1 truncate text-[11px] text-slate-500">
-                            {item.department} ·{" "}
-                            {item.sourceModule === "RAFFLE"
-                              ? `Rifa: ${item.prizeLabel || "Premio"}`
-                              : `${formatPlaceLabel(item.place)} · ${formatWinModeLabel(item.winMode)} · R${item.roundNumber}`}
+                            {item.sourceModule === "GUESS_SONG"
+                              ? `${item.prizeLabel || "Adivina la Canción"} · ${item.department}`
+                              : item.sourceModule === "RAFFLE"
+                                ? `${item.department} · Rifa: ${item.prizeLabel || "Premio"}`
+                                : `${item.department} · ${formatPlaceLabel(item.place)} · ${formatWinModeLabel(item.winMode)} · R${item.roundNumber}`}
                           </p>
                         </div>
                         <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
