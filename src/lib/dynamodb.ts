@@ -67,6 +67,7 @@ export function getRawDynamoClient(): DynamoDBClient | null {
 
     globalForDynamo.__tritechRawDynamoClient = new DynamoDBClient({
       region,
+      maxAttempts: 4,
       credentials: {
         accessKeyId: creds.accessKeyId,
         secretAccessKey: creds.secretAccessKey,

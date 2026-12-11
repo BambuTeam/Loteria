@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  cleanupBotTestPlayers,
   clearAllHistoricalWinners,
   createOrResetGame,
   deleteHistoricalWinner,
@@ -204,6 +205,21 @@ export async function POST(request: NextRequest) {
           playerId: body.playerId,
         });
         return NextResponse.json({ ok: true, state });
+      }
+
+      case "CLEANUP_BOT_PLAYERS": {
+        if (!gameId) {
+          return NextResponse.json(
+            { error: "gameId es obligatorio para CLEANUP_BOT_PLAYERS." },
+            { status: 400 }
+          );
+        }
+        const result = await cleanupBotTestPlayers(gameId);
+        return NextResponse.json({
+          ok: true,
+          removedCount: result.removedCount,
+          state: result.state,
+        });
       }
 
       case "TOGGLE_PRIZE_ELIGIBILITY": {

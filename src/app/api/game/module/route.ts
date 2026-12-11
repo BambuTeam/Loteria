@@ -37,7 +37,14 @@ export async function POST(request: NextRequest) {
           playerId,
           optionIndex: body.optionIndex,
         });
-        return NextResponse.json({ ok: true, ...result });
+        return NextResponse.json(
+          { ok: true, ...result },
+          {
+            headers: {
+              "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            },
+          }
+        );
       }
 
       default:

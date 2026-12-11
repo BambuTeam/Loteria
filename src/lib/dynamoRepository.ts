@@ -49,7 +49,7 @@ import {
   type WinnerPlace,
 } from "@/types/game";
 
-const MAX_TX_RETRIES = 15;
+const MAX_TX_RETRIES = 25;
 export const EVENT_WINNERS_PK = "EVENT#TRITECH_LOTERIA" as const;
 
 export function gamePk(gameId: string): string {
@@ -60,11 +60,23 @@ export function sanitizeGameId(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
 }
 
+const globalForWrappedDoc = globalThis as unknown as {
+  __tritechWrappedDocClient?: DynamoDBDocumentClient;
+  __tritechWrappedDocSource?: DynamoDBDocumentClient;
+};
+
 export function getDynamoDocClient(): DynamoDBDocumentClient | null {
   const raw = getRawDynamoDocClient();
   if (!raw) return null;
 
-  return new Proxy(raw, {
+  if (
+    globalForWrappedDoc.__tritechWrappedDocClient &&
+    globalForWrappedDoc.__tritechWrappedDocSource === raw
+  ) {
+    return globalForWrappedDoc.__tritechWrappedDocClient;
+  }
+
+  const wrapped = new Proxy(raw, {
     get(target, prop, receiver) {
       if (prop === "send") {
         return async (...args: Parameters<DynamoDBDocumentClient["send"]>) => {
@@ -87,6 +99,10 @@ export function getDynamoDocClient(): DynamoDBDocumentClient | null {
       return Reflect.get(target, prop, receiver);
     },
   });
+
+  globalForWrappedDoc.__tritechWrappedDocClient = wrapped;
+  globalForWrappedDoc.__tritechWrappedDocSource = raw;
+  return wrapped;
 }
 
 export function getStorageMode(): StorageBackendMode {
@@ -593,6 +609,264 @@ export async function setPlayerPrizeEligibility(params: {
   return getGameState(cleanId, { includeAdminFields: true });
 }
 
+function isBotPlayerName(name?: string | null): boolean {
+  return String(name ?? "").trim().toLowerCase().startsWith("bot ");
+}
+
+/**
+ * CLEANUP_BOT_PLAYERS (Admin):
+ * Safely deletes ONLY test players whose name starts with `"Bot "` along with
+ * their locks (`SIG#`, `LINE#`, `DEVICE#`, `GLOBAL_SIG#`, `REACTION#`), test
+ * trivia scores/answers, test raffle/loteria winners, and historical winner
+ * entries — while preserving 100% of Trivia questions, songs, settings, and
+ * every real participant.
+ */
+export async function cleanupBotTestPlayers(
+  gameId: string
+): Promise<{ removedCount: number; state: GameStateResponse }> {
+  const cleanId = sanitizeGameId(gameId);
+  if (!cleanId) throw new Error("El ID de partida (gameId) es obligatorio.");
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+
+  let meta: GameMetadataItem | null = null;
+  const botPlayerIds = new Set<string>();
+  const botSignatures = new Set<string>();
+  const keysToDelete: Array<{ PK: string; SK: string }> = [];
+
+  if (doc) {
+    const allItems: AnyTableItem[] = [];
+    let lastKey: Record<string, unknown> | undefined;
+    do {
+      const res = await doc.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk",
+          ExpressionAttributeValues: { ":pk": pk },
+          ExclusiveStartKey: lastKey,
+        })
+      );
+      for (const raw of res.Items ?? []) {
+        allItems.push(raw as AnyTableItem);
+      }
+      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (lastKey);
+
+    for (const item of allItems) {
+      if (item.SK === "METADATA") {
+        meta = item as GameMetadataItem;
+      } else if (item.SK.startsWith("PLAYER#")) {
+        const p = item as PlayerItem;
+        if (isBotPlayerName(p.playerName)) {
+          botPlayerIds.add(p.playerId);
+          if (p.signature) botSignatures.add(p.signature);
+          keysToDelete.push({ PK: p.PK, SK: p.SK });
+        }
+      }
+    }
+
+    for (const item of allItems) {
+      if (item.SK.startsWith("SIG#") || item.SK.startsWith("LINE#") || item.SK.startsWith("DEVICE#")) {
+        const pid = (item as { playerId?: string }).playerId;
+        if (pid && botPlayerIds.has(pid)) {
+          keysToDelete.push({ PK: item.PK, SK: item.SK });
+        }
+      } else if (item.SK.startsWith("REACTION#")) {
+        const r = item as ReactionItem;
+        if (botPlayerIds.has(r.playerId) || isBotPlayerName(r.playerName)) {
+          keysToDelete.push({ PK: item.PK, SK: item.SK });
+        }
+      }
+    }
+
+    // Delete matching GLOBAL_SIG# and HistoricalWinner records under EVENT#TRITECH_LOTERIA
+    for (const sig of botSignatures) {
+      keysToDelete.push({ PK: EVENT_WINNERS_PK, SK: `GLOBAL_SIG#${sig}` });
+    }
+
+    const histWinners = await listHistoricalWinners();
+    for (const hw of histWinners) {
+      if (botPlayerIds.has(hw.playerId) || isBotPlayerName(hw.playerName)) {
+        keysToDelete.push({ PK: EVENT_WINNERS_PK, SK: hw.SK });
+      }
+    }
+
+    await batchDeleteKeys(doc, keysToDelete);
+  } else {
+    const partition = getMemTable().get(pk);
+    const eventPartition = getMemTable().get(EVENT_WINNERS_PK);
+    if (partition) {
+      meta = (partition.get("METADATA") as GameMetadataItem) ?? null;
+      for (const [sk, item] of Array.from(partition.entries())) {
+        if (sk.startsWith("PLAYER#")) {
+          const p = item as PlayerItem;
+          if (isBotPlayerName(p.playerName)) {
+            botPlayerIds.add(p.playerId);
+            if (p.signature) botSignatures.add(p.signature);
+            partition.delete(sk);
+          }
+        }
+      }
+      for (const [sk, item] of Array.from(partition.entries())) {
+        if (sk.startsWith("SIG#") || sk.startsWith("LINE#") || sk.startsWith("DEVICE#")) {
+          const pid = (item as { playerId?: string }).playerId;
+          if (pid && botPlayerIds.has(pid)) partition.delete(sk);
+        } else if (sk.startsWith("REACTION#")) {
+          const r = item as ReactionItem;
+          if (botPlayerIds.has(r.playerId) || isBotPlayerName(r.playerName)) {
+            partition.delete(sk);
+          }
+        }
+      }
+    }
+    if (eventPartition) {
+      for (const sig of botSignatures) {
+        eventPartition.delete(`GLOBAL_SIG#${sig}`);
+      }
+      for (const [sk, item] of Array.from(eventPartition.entries())) {
+        if (sk.startsWith("WINNER#")) {
+          const hw = item as HistoricalWinnerItem;
+          if (botPlayerIds.has(hw.playerId) || isBotPlayerName(hw.playerName)) {
+            eventPartition.delete(sk);
+          }
+        }
+      }
+    }
+  }
+
+  // Scrub bot scores, answers, and winners from METADATA while preserving all questions/songs/config
+  if (meta) {
+    const modules = normalizePartyModules(meta.modules);
+
+    // 1. Trivia scores & answers
+    const nextScores: typeof modules.trivia.scores = {};
+    for (const [pid, entry] of Object.entries(modules.trivia.scores)) {
+      if (!botPlayerIds.has(pid) && !isBotPlayerName(entry.playerName)) {
+        nextScores[pid] = entry;
+      }
+    }
+    const nextAnswersByQ: typeof modules.trivia.answersByQuestion = {};
+    for (const [qId, ansMap] of Object.entries(modules.trivia.answersByQuestion)) {
+      const cleanedMap: typeof ansMap = {};
+      for (const [pid, ans] of Object.entries(ansMap ?? {})) {
+        if (!botPlayerIds.has(pid) && !isBotPlayerName(ans.playerName)) {
+          cleanedMap[pid] = ans;
+        }
+      }
+      nextAnswersByQ[qId] = cleanedMap;
+    }
+    modules.trivia = {
+      ...modules.trivia,
+      scores: nextScores,
+      answersByQuestion: nextAnswersByQ,
+    };
+
+    // 2. Guess Song buzzer / podium / audit entries (preserve songs & settings)
+    const buzzedIsBot =
+      modules.guessSong.buzzedBy &&
+      (botPlayerIds.has(modules.guessSong.buzzedBy.playerId) ||
+        isBotPlayerName(modules.guessSong.buzzedBy.playerName));
+    const cleanedQueue = modules.guessSong.buzzQueue.filter(
+      (b) => !botPlayerIds.has(b.playerId) && !isBotPlayerName(b.playerName)
+    );
+    modules.guessSong = {
+      ...modules.guessSong,
+      status:
+        buzzedIsBot && modules.guessSong.status === "BUZZED"
+          ? "OPEN"
+          : modules.guessSong.status,
+      buzzedBy: buzzedIsBot ? cleanedQueue[0] ?? null : modules.guessSong.buzzedBy,
+      buzzQueue: cleanedQueue,
+      songAuditLog: modules.guessSong.songAuditLog.filter(
+        (ev) => !isBotPlayerName(ev.playerName)
+      ),
+      songPodium: modules.guessSong.songPodium.map((entry) => ({
+        ...entry,
+        members: entry.members.filter(
+          (m) => !botPlayerIds.has(m.playerId) && !isBotPlayerName(m.playerName)
+        ),
+      })),
+    };
+
+    // 3. Raffle bot winners / candidates
+    const nextRaffleWinners: typeof modules.raffle.raffleWinners = {};
+    for (const [giftKey, gw] of Object.entries(modules.raffle.raffleWinners)) {
+      if (!botPlayerIds.has(gw.playerId) && !isBotPlayerName(gw.playerName)) {
+        nextRaffleWinners[Number(giftKey)] = gw;
+      }
+    }
+    const selectedIsBot =
+      modules.raffle.selectedWinner &&
+      (botPlayerIds.has(modules.raffle.selectedWinner.playerId) ||
+        isBotPlayerName(modules.raffle.selectedWinner.playerName));
+    modules.raffle = {
+      ...modules.raffle,
+      status: selectedIsBot ? "IDLE" : modules.raffle.status,
+      selectedWinner: selectedIsBot ? null : modules.raffle.selectedWinner,
+      candidates: modules.raffle.candidates.filter(
+        (c) => !botPlayerIds.has(c.playerId) && !isBotPlayerName(c.playerName)
+      ),
+      previousWinnerIds: modules.raffle.previousWinnerIds.filter(
+        (id) => !botPlayerIds.has(id)
+      ),
+      raffleWinners: nextRaffleWinners,
+    };
+
+    // 4. Loteria round winners
+    const remainingLoteriaWinners = Object.values(meta.winners ?? {}).filter(
+      (w) => !botPlayerIds.has(w.playerId) && !isBotPlayerName(w.playerName)
+    );
+    const nextLoteriaWinners: Record<string, WinnerEntry> = {};
+    remainingLoteriaWinners.forEach((entry, idx) => {
+      const place = (idx + 1) as WinnerPlace;
+      nextLoteriaWinners[String(place)] = { ...entry, place };
+    });
+
+    const reopenLoteria =
+      Object.keys(nextLoteriaWinners).length === 0 &&
+      meta.status === "FINISHED" &&
+      (meta.remainingDeck?.length ?? 0) > 0;
+    const nextStatus = reopenLoteria
+      ? (meta.calledCards?.length ?? 0) > 0
+        ? "PLAYING"
+        : "WAITING"
+      : meta.status;
+
+    if (doc) {
+      await doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: "METADATA" },
+          UpdateExpression:
+            "SET modules = :modules, winners = :w, #st = :status, updatedAt = :now",
+          ExpressionAttributeNames: { "#st": "status" },
+          ExpressionAttributeValues: {
+            ":modules": modules,
+            ":w": nextLoteriaWinners,
+            ":status": nextStatus,
+            ":now": now,
+          },
+        })
+      );
+    } else {
+      getMemPartition(pk).set("METADATA", {
+        ...meta,
+        modules,
+        winners: nextLoteriaWinners,
+        status: nextStatus,
+        updatedAt: now,
+      });
+    }
+  }
+
+  return {
+    removedCount: botPlayerIds.size,
+    state: await getGameState(cleanId, { includeAdminFields: true }),
+  };
+}
+
 // ============================================================================
 // Core Single-Table Operations
 // ============================================================================
@@ -630,30 +904,59 @@ export async function getGameState(
   const [_, historicalWinners] = await Promise.all([
     (async () => {
       if (doc) {
-        let lastKey: Record<string, unknown> | undefined;
-        do {
-          const res = await doc.send(
+        // Targeted parallel reads avoid scanning 400+ LINE#, SIG#, and DEVICE# lock items on every poll
+        const [metaRes, playersRes, reactionsRes] = await Promise.all([
+          doc.send(
+            new GetCommand({
+              TableName: TABLE_NAME,
+              Key: { PK: pk, SK: "METADATA" },
+            })
+          ),
+          (async () => {
+            const list: PlayerItem[] = [];
+            let lastKey: Record<string, unknown> | undefined;
+            do {
+              const res = await doc.send(
+                new QueryCommand({
+                  TableName: TABLE_NAME,
+                  KeyConditionExpression:
+                    "PK = :pk AND begins_with(SK, :playerPrefix)",
+                  ExpressionAttributeValues: {
+                    ":pk": pk,
+                    ":playerPrefix": "PLAYER#",
+                  },
+                  ExclusiveStartKey: lastKey,
+                })
+              );
+              for (const rawItem of res.Items ?? []) {
+                list.push(rawItem as PlayerItem);
+              }
+              lastKey = res.LastEvaluatedKey as
+                | Record<string, unknown>
+                | undefined;
+            } while (lastKey);
+            return list;
+          })(),
+          doc.send(
             new QueryCommand({
               TableName: TABLE_NAME,
-              KeyConditionExpression: "PK = :pk",
-              ExpressionAttributeValues: { ":pk": pk },
-              ExclusiveStartKey: lastKey,
+              KeyConditionExpression:
+                "PK = :pk AND begins_with(SK, :reactionPrefix)",
+              ExpressionAttributeValues: {
+                ":pk": pk,
+                ":reactionPrefix": "REACTION#",
+              },
+              ScanIndexForward: false,
+              Limit: 20,
             })
-          );
+          ),
+        ]);
 
-          for (const rawItem of res.Items ?? []) {
-            const sk = String(rawItem.SK ?? "");
-            if (sk === "METADATA") {
-              metadata = rawItem as GameMetadataItem;
-            } else if (sk.startsWith("PLAYER#")) {
-              players.push(rawItem as PlayerItem);
-            } else if (sk.startsWith("REACTION#")) {
-              rawReactions.push(rawItem as ReactionItem);
-            }
-          }
-
-          lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
-        } while (lastKey);
+        metadata = (metaRes.Item as GameMetadataItem) ?? null;
+        players.push(...playersRes);
+        for (const rawReaction of reactionsRes.Items ?? []) {
+          rawReactions.push(rawReaction as ReactionItem);
+        }
       } else {
         const partition = getMemTable().get(pk);
         if (partition) {
@@ -1664,7 +1967,8 @@ async function loadUsedSignaturesAndLines(
 async function pickSmallestTeamForLatecomer(
   doc: DynamoDBDocumentClient | null,
   pk: string,
-  meta: GameMetadataItem
+  meta: GameMetadataItem,
+  tieBreakSeed = 0
 ): Promise<TeamNumber | undefined> {
   const counts: Record<TeamNumber, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   let anyAssigned =
@@ -1711,15 +2015,10 @@ async function pickSmallestTeamForLatecomer(
 
   if (!anyAssigned) return undefined;
 
-  let bestTeam: TeamNumber = 1;
-  let minCount = counts[1];
-  for (const t of TEAM_NUMBERS) {
-    if (counts[t] < minCount) {
-      minCount = counts[t];
-      bestTeam = t;
-    }
-  }
-  return bestTeam;
+  const minCount = Math.min(...TEAM_NUMBERS.map((t) => counts[t]));
+  const tiedTeams = TEAM_NUMBERS.filter((t) => counts[t] === minCount);
+  const startIdx = Math.abs(Math.floor(tieBreakSeed)) % tiedTeams.length;
+  return tiedTeams[startIdx];
 }
 
 export async function joinGameWithUniqueCarton(params: {
@@ -1931,7 +2230,9 @@ export async function joinGameWithUniqueCarton(params: {
         const name = (err as { name?: string })?.name;
         if (
           name === "TransactionCanceledException" ||
-          name === "ConditionalCheckFailedException"
+          name === "ConditionalCheckFailedException" ||
+          name === "TransactionConflictException" ||
+          name === "ProvisionedThroughputExceededException"
         ) {
           // Check if concurrent double-tap from same device already succeeded
           const concurrentSelf = await findExistingDevicePlayer();
@@ -1942,6 +2243,10 @@ export async function joinGameWithUniqueCarton(params: {
               activeRoundId: meta.activeRoundId,
             };
           }
+          // Brief randomized backoff prevents thundering-herd retries under 50 concurrent joins
+          const backoffMs =
+            20 + Math.floor(Math.random() * 55 * Math.min(attempt + 1, 5));
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue; // Board or line collided concurrently -> refresh & retry
         }
         throw err;
@@ -2006,7 +2311,12 @@ export async function joinGameWithUniqueCarton(params: {
     });
   }
 
-  const assignedTeamNumber = await pickSmallestTeamForLatecomer(doc, pk, meta);
+  const assignedTeamNumber = await pickSmallestTeamForLatecomer(
+    doc,
+    pk,
+    meta,
+    cartonNumber - 1
+  );
 
   const playerItem: PlayerItem = {
     PK: pk,

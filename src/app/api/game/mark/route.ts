@@ -29,12 +29,19 @@ export async function POST(request: NextRequest) {
       markedIds: body.markedIds,
     });
 
-    return NextResponse.json({
-      ok: true,
-      markedIds: result.markedIds,
-      calledCards: result.calledCards,
-      currentCardId: result.currentCardId,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        markedIds: result.markedIds,
+        calledCards: result.calledCards,
+        currentCardId: result.currentCardId,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     if (error instanceof CardNotCalledError) {
       return NextResponse.json(

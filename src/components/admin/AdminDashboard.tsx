@@ -105,6 +105,8 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
   );
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [confirmCleanupBots, setConfirmCleanupBots] = useState(false);
 
   const [isSpinning, setIsSpinning] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -160,12 +162,14 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
       ) {
         setIsMenuOpen(false);
         setIsEditingRound(false);
+        setConfirmCleanupBots(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsMenuOpen(false);
         setIsEditingRound(false);
+        setConfirmCleanupBots(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -659,6 +663,40 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
     seenPendingClaimKeysRef.current.clear();
     setAuditedPlayerId(null);
     setIsEditingRound(false);
+  };
+
+  const handleCleanupBotPlayers = async () => {
+    if (!meta || actionBusy) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setActionBusy(true);
+    try {
+      const res = await callAdminApi<{
+        ok: boolean;
+        removedCount?: number;
+        state?: GameStateResponse;
+      }>({
+        action: "CLEANUP_BOT_PLAYERS",
+        gameId,
+      });
+      if (res.state) replaceData(res.state);
+      const removed = res.removedCount ?? 0;
+      setConfirmCleanupBots(false);
+      setIsMenuOpen(false);
+      setActionSuccess(
+        removed > 0
+          ? `🧹 Se eliminaron ${removed} ${removed === 1 ? "jugador" : "jugadores"} de prueba ("Bot ...") y sus puntajes/ganadores sin tocar preguntas ni canciones.`
+          : 'No se encontraron jugadores de prueba que inicien con "Bot ".'
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "No se pudieron eliminar los jugadores de prueba."
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleSelectActiveModule = async (nextModule: ActiveModule) => {
@@ -1259,10 +1297,67 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
 
                         <div className="my-1.5 h-px bg-slate-100" />
 
+                        {confirmCleanupBots ? (
+                          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/90 p-2.5">
+                            <p className="text-[11px] font-bold leading-snug text-amber-950">
+                              ¿Eliminar todos los jugadores que inicien con
+                              &ldquo;Bot &rdquo; y sus puntajes/ganadores?
+                            </p>
+                            <p className="text-[10px] leading-snug text-amber-800">
+                              No modifica tus preguntas de Trivia, canciones ni
+                              jugadores reales.
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={handleCleanupBotPlayers}
+                                className="flex-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                              >
+                                {actionBusy ? "Limpiando..." : "Sí, limpiar"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => setConfirmCleanupBots(false)}
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() => setConfirmCleanupBots(true)}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-50 disabled:opacity-50"
+                          >
+                            <span className="truncate">
+                              🧹 Eliminar jugadores de prueba (Bots)
+                            </span>
+                            {playersList.filter((p) =>
+                              p.playerName.trim().toLowerCase().startsWith("bot ")
+                            ).length > 0 && (
+                              <span className="shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-amber-900">
+                                {
+                                  playersList.filter((p) =>
+                                    p.playerName
+                                      .trim()
+                                      .toLowerCase()
+                                      .startsWith("bot ")
+                                  ).length
+                                }
+                              </span>
+                            )}
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => {
                             setIsMenuOpen(false);
+                            setConfirmCleanupBots(false);
                             setIsHardResetModalOpen(true);
                           }}
                           className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-[#C8102E] transition hover:bg-red-50"
@@ -1303,6 +1398,19 @@ export function AdminDashboard({ initialAssets }: AdminDashboardProps) {
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+            <span>{actionSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setActionSuccess(null)}
+              className="rounded-lg p-1 hover:bg-emerald-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 

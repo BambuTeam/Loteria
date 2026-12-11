@@ -76,23 +76,40 @@ async function loadMetadataAndPlayers(gameId: string): Promise<{
   const players: PlayerItem[] = [];
 
   if (doc) {
-    let lastKey: Record<string, unknown> | undefined;
-    do {
-      const res = await doc.send(
-        new QueryCommand({
+    // Targeted parallel Get(METADATA) + Query(PLAYER#) skips 400+ LINE#/SIG#/DEVICE# items
+    const [metaRes, playersRes] = await Promise.all([
+      doc.send(
+        new GetCommand({
           TableName: TABLE_NAME,
-          KeyConditionExpression: "PK = :pk",
-          ExpressionAttributeValues: { ":pk": pk },
-          ExclusiveStartKey: lastKey,
+          Key: { PK: pk, SK: "METADATA" },
         })
-      );
-      for (const item of res.Items ?? []) {
-        const sk = String(item.SK ?? "");
-        if (sk === "METADATA") meta = item as GameMetadataItem;
-        else if (sk.startsWith("PLAYER#")) players.push(item as PlayerItem);
-      }
-      lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
-    } while (lastKey);
+      ),
+      (async () => {
+        const list: PlayerItem[] = [];
+        let lastKey: Record<string, unknown> | undefined;
+        do {
+          const res = await doc.send(
+            new QueryCommand({
+              TableName: TABLE_NAME,
+              KeyConditionExpression:
+                "PK = :pk AND begins_with(SK, :playerPrefix)",
+              ExpressionAttributeValues: {
+                ":pk": pk,
+                ":playerPrefix": "PLAYER#",
+              },
+              ExclusiveStartKey: lastKey,
+            })
+          );
+          for (const item of res.Items ?? []) {
+            list.push(item as PlayerItem);
+          }
+          lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+        } while (lastKey);
+        return list;
+      })(),
+    ]);
+    meta = (metaRes.Item as GameMetadataItem) ?? null;
+    players.push(...playersRes);
   } else {
     const partition = getMemTable().get(pk);
     if (partition) {
@@ -497,7 +514,8 @@ export async function runTriviaAdminAction(params: {
       }
 
       const nextAnswers = { ...trivia.answersByQuestion };
-      delete nextAnswers[targetQ.id];
+      // Initialize empty map so atomic per-player nested writes always find the parent path
+      nextAnswers[targetQ.id] = {};
 
       trivia.currentQuestionIndex = idx;
       trivia.status = "QUESTION";
@@ -901,21 +919,122 @@ export async function submitTriviaAnswer(params: {
     correctCount: 0,
     totalCorrectTimeMs: 0,
   };
-  trivia.scores = {
-    ...trivia.scores,
-    [player.playerId]: {
-      ...prevScore,
-      playerName: player.playerName,
-      department: player.department,
-      points: prevScore.points + pointsAwarded,
-      correctCount: prevScore.correctCount + (isCorrect ? 1 : 0),
-      totalCorrectTimeMs:
-        (prevScore.totalCorrectTimeMs ?? 0) + (isCorrect ? responseTimeMs : 0),
-    },
+  const nextScoreEntry = {
+    ...prevScore,
+    playerName: player.playerName,
+    department: player.department,
+    points: prevScore.points + pointsAwarded,
+    correctCount: prevScore.correctCount + (isCorrect ? 1 : 0),
+    totalCorrectTimeMs:
+      (prevScore.totalCorrectTimeMs ?? 0) + (isCorrect ? responseTimeMs : 0),
   };
 
-  modules.trivia = trivia;
-  await persistMetadataModules({ pk, meta, modules });
+  const doc = getDynamoDocClient();
+  if (doc) {
+    // Atomic per-player nested map update: 50+ concurrent players never clobber each other
+    const executeAtomicPlayerWrite = () =>
+      doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pk, SK: "METADATA" },
+          UpdateExpression:
+            "SET modules.trivia.answersByQuestion.#qId.#pid = :ans, modules.trivia.scores.#pid = :scoreEntry, updatedAt = :now",
+          ConditionExpression:
+            "attribute_exists(PK) AND modules.trivia.#st = :questionStatus AND attribute_not_exists(modules.trivia.answersByQuestion.#qId.#pid)",
+          ExpressionAttributeNames: {
+            "#qId": question.id,
+            "#pid": player.playerId,
+            "#st": "status",
+          },
+          ExpressionAttributeValues: {
+            ":ans": answer,
+            ":scoreEntry": nextScoreEntry,
+            ":now": now,
+            ":questionStatus": "QUESTION",
+          },
+        })
+      );
+
+    try {
+      await executeAtomicPlayerWrite();
+    } catch (err) {
+      const errName = (err as { name?: string })?.name;
+      if (errName === "ValidationException") {
+        // Parent map `answersByQuestion[qId]` missing on legacy metadata -> initialize atomically & retry
+        await doc.send(
+          new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { PK: pk, SK: "METADATA" },
+            UpdateExpression:
+              "SET modules.trivia.answersByQuestion.#qId = if_not_exists(modules.trivia.answersByQuestion.#qId, :emptyMap)",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeNames: { "#qId": question.id },
+            ExpressionAttributeValues: { ":emptyMap": {} },
+          })
+        );
+        try {
+          await executeAtomicPlayerWrite();
+        } catch (retryErr) {
+          if (
+            (retryErr as { name?: string })?.name ===
+            "ConditionalCheckFailedException"
+          ) {
+            const freshState = await getGameState(cleanId);
+            const savedAns =
+              freshState.metadata?.modules.trivia.answersByQuestion[question.id]?.[
+                player.playerId
+              ];
+            if (savedAns) return { answer: savedAns, state: freshState };
+            throw new Error("El tiempo para responder esta pregunta ya cerró.");
+          }
+          throw retryErr;
+        }
+      } else if (errName === "ConditionalCheckFailedException") {
+        const freshState = await getGameState(cleanId);
+        const savedAns =
+          freshState.metadata?.modules.trivia.answersByQuestion[question.id]?.[
+            player.playerId
+          ];
+        if (savedAns) return { answer: savedAns, state: freshState };
+        throw new Error("El tiempo para responder esta pregunta ya cerró.");
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    // In-memory dev fallback: patch ONLY this player's answer & score on current metadata
+    const partition = getMemPartition(pk);
+    const currentMeta =
+      (partition.get("METADATA") as GameMetadataItem | undefined) ?? meta;
+    const currentModules = normalizePartyModules(currentMeta.modules);
+    const currentQAnswers = {
+      ...(currentModules.trivia.answersByQuestion[question.id] ?? {}),
+    };
+    if (currentQAnswers[player.playerId]) {
+      return {
+        answer: currentQAnswers[player.playerId],
+        state: await getGameState(cleanId),
+      };
+    }
+    currentQAnswers[player.playerId] = answer;
+    currentModules.trivia = {
+      ...currentModules.trivia,
+      answersByQuestion: {
+        ...currentModules.trivia.answersByQuestion,
+        [question.id]: currentQAnswers,
+      },
+      scores: {
+        ...currentModules.trivia.scores,
+        [player.playerId]: nextScoreEntry,
+      },
+    };
+    partition.set("METADATA", {
+      ...currentMeta,
+      modules: currentModules,
+      updatedAt: now,
+    });
+  }
+
   return { answer, state: await getGameState(cleanId) };
 }
 

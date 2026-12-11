@@ -24,7 +24,14 @@ export async function POST(request: NextRequest) {
       markedIds: Array.isArray(body.markedIds) ? body.markedIds : undefined,
     });
 
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json(
+      { ok: true, ...result },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("[POST /api/game/claim]", error);
     return NextResponse.json(
