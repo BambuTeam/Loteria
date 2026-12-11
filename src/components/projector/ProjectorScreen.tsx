@@ -17,11 +17,13 @@ import {
   Music,
   PanelRightClose,
   PanelRightOpen,
+  QrCode,
   Shuffle,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { CardVisual } from "@/components/CardVisual";
@@ -96,6 +98,10 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     boolean | null
   >(null);
   const [focusModeSaving, setFocusModeSaving] = useState(false);
+  const [optimisticQrExpanded, setOptimisticQrExpanded] = useState<
+    boolean | null
+  >(null);
+  const [qrExpandedSaving, setQrExpandedSaving] = useState(false);
   const [activeCelebration, setActiveCelebration] = useState<WinnerEntry | null>(
     null
   );
@@ -350,7 +356,66 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     }
   }, [focusModeSaving, isSidebarCollapsed, activeGameId, replaceData]);
 
-  // Keyboard shortcut: Press `P` or `Escape` (outside inputs) to toggle Expanded Stage
+  // Sync optimistic giant QR modal state from authoritative DynamoDB `meta.projectorQrExpanded`
+  useEffect(() => {
+    if (!meta) return;
+    const serverExpanded = Boolean(meta.projectorQrExpanded);
+    if (
+      optimisticQrExpanded !== null &&
+      serverExpanded === optimisticQrExpanded
+    ) {
+      setOptimisticQrExpanded(null);
+    }
+  }, [meta, optimisticQrExpanded]);
+
+  const isQrExpanded =
+    optimisticQrExpanded !== null
+      ? optimisticQrExpanded
+      : Boolean(meta?.projectorQrExpanded);
+
+  const handleToggleQrExpanded = useCallback(
+    async (forceValue?: boolean) => {
+      if (qrExpandedSaving) return;
+      const nextExpanded =
+        typeof forceValue === "boolean" ? forceValue : !isQrExpanded;
+      setOptimisticQrExpanded(nextExpanded);
+      setControlsVisible(true);
+      if (hideControlsTimerRef.current) {
+        window.clearTimeout(hideControlsTimerRef.current);
+      }
+      hideControlsTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+      }, 2800);
+
+      setQrExpandedSaving(true);
+      try {
+        const res = await fetch("/api/game/projector-mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: activeGameId,
+            projectorQrExpanded: nextExpanded,
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            state?: GameStateResponse;
+          };
+          if (json.state) {
+            replaceData(json.state);
+          }
+        }
+      } catch {
+        // Optimistic state keeps modal responsive until next poll
+      } finally {
+        setQrExpandedSaving(false);
+      }
+    },
+    [qrExpandedSaving, isQrExpanded, activeGameId, replaceData]
+  );
+
+  // Keyboard shortcuts: `Q` toggles Giant QR overlay; `P` or `Escape` toggles Expanded Stage
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -365,7 +430,18 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         return;
       }
 
+      if (e.key === "q" || e.key === "Q") {
+        e.preventDefault();
+        void handleToggleQrExpanded();
+        return;
+      }
+
       if (e.key === "Escape") {
+        if (isQrExpanded) {
+          e.preventDefault();
+          void handleToggleQrExpanded(false);
+          return;
+        }
         if (activeCelebration) {
           setActiveCelebration(null);
           return;
@@ -383,7 +459,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCelebration, handleToggleSidebar]);
+  }, [activeCelebration, isQrExpanded, handleToggleSidebar, handleToggleQrExpanded]);
 
   // Authoritative QR visibility: strictly locked to DynamoDB (never auto-reopens on polls!)
   const isQrVisible =
@@ -598,6 +674,11 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
     return `${base}/?game=${encodeURIComponent(activeGameId)}`;
   }, [originUrl, activeGameId]);
 
+  const shortJoinUrl = useMemo(
+    () => joinUrl.replace(/^https?:\/\//i, ""),
+    [joinUrl]
+  );
+
   if (loading && !gameState) {
     return (
       <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F8FAFC] p-6">
@@ -719,8 +800,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
       <div className="h-1.5 w-full shrink-0 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
 
       {/* Clean Minimalist 16:9 Header — Strictly Tritech + 50+ years, Mode, Counter */}
-      <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-2.5 sm:px-7">
-        <div className="mx-auto flex max-w-[1920px] flex-wrap items-center justify-between gap-x-5 gap-y-2">
+      <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-2.5 lg:px-10">
+        <div className="mx-auto flex max-w-[1800px] flex-wrap items-center justify-between gap-x-5 gap-y-2">
           <div className="flex items-center gap-3.5 sm:gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -812,8 +893,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         </div>
       </header>
 
-      {/* Responsive 16:9 Stage — Full-width Expanded Mode OR Split View with Collapsible Right Sidebar */}
-      <main className="mx-auto flex w-full max-w-[1920px] flex-1 flex-col gap-4 px-4 py-3 sm:px-5 sm:py-4 lg:h-[calc(100vh-88px)] lg:min-h-0 lg:flex-row lg:overflow-hidden">
+      {/* Responsive 77" TV Stage — Full-width 1800px Expanded Mode OR Split View with Collapsible Right Sidebar */}
+      <main className="mx-auto flex w-full max-w-[1800px] flex-1 flex-col gap-4 px-6 py-3 lg:h-[calc(100vh-80px)] lg:min-h-0 lg:flex-row lg:overflow-hidden lg:px-10">
         {/* MAIN STAGE: Occupies 100% width when sidebar is collapsed; zero top/bottom clipping */}
         <motion.section
           layout
@@ -821,7 +902,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           className={cn(
             "relative flex min-h-[460px] w-full min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-soft lg:h-full lg:min-h-0",
             isSidebarCollapsed
-              ? "p-4 sm:p-5 xl:p-7"
+              ? "p-5 sm:p-6 xl:p-8"
               : "p-4 sm:p-5 xl:p-6"
           )}
         >
@@ -905,7 +986,8 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               isExpanded={isSidebarCollapsed}
             />
           ) : (
-            <div className="relative z-10 flex h-full w-full flex-col items-center justify-center">
+            <div className="relative z-10 flex h-full w-full flex-col items-center justify-between gap-3">
+              <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center">
               <AnimatePresence mode="wait">
                 {isShuffling && shuffleCard ? (
               <motion.div
@@ -914,20 +996,20 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.16 }}
-                className="relative z-10 flex w-full max-w-3xl flex-col items-center text-center"
+                className="relative z-10 flex w-full max-w-5xl flex-col items-center text-center"
               >
-                <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-sm font-semibold text-[#1D4ED8] xl:text-base">
-                  <Shuffle className="h-4 w-4 animate-spin" />
+                <span className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-5 py-1.5 text-base font-bold text-[#1D4ED8] xl:text-lg">
+                  <Shuffle className="h-5 w-5 animate-spin" />
                   Mezclando tómbola...
                 </span>
 
-                {/* Vertical Slot Roulette Frame */}
+                {/* Vertical Slot Roulette Frame — 77" TV Scale */}
                 <div
                   className={cn(
                     "relative my-5 flex items-center justify-center overflow-hidden rounded-[2rem] border-2 border-[#D4AF37]/50 bg-[#F8FAFC] p-5 shadow-inner",
                     isSidebarCollapsed
-                      ? "h-[min(46vh,380px)] w-[min(46vh,380px)]"
-                      : "h-[min(42vh,340px)] w-[min(42vh,340px)]"
+                      ? "h-64 w-64 md:h-80 md:w-80 lg:h-[min(46vh,430px)] lg:w-[min(46vh,430px)]"
+                      : "h-64 w-64 md:h-72 md:w-72 lg:h-[min(42vh,360px)] lg:w-[min(42vh,360px)]"
                   )}
                 >
                   <AnimatePresence mode="popLayout" initial={false}>
@@ -942,9 +1024,9 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                       <Image
                         src={shuffleCard.imagen}
                         alt={shuffleCard.nombre}
-                        width={420}
-                        height={420}
-                        sizes="(min-width: 1280px) 360px, 260px"
+                        width={460}
+                        height={460}
+                        sizes="(min-width: 1280px) 420px, 300px"
                         priority
                         draggable={false}
                         className="h-full w-full object-contain"
@@ -953,7 +1035,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   </AnimatePresence>
                 </div>
 
-                <p className="font-display text-2xl font-bold tracking-[-0.02em] text-slate-400 xl:text-3xl">
+                <p className="font-display text-3xl font-bold tracking-[-0.02em] text-slate-400 xl:text-4xl">
                   {shuffleCard.nombre}
                 </p>
               </motion.div>
@@ -964,7 +1046,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
                 transition={{ duration: 0.28 }}
-                className="relative z-10 flex max-w-3xl flex-col items-center text-center"
+                className="relative z-10 flex max-w-5xl flex-col items-center text-center"
               >
                 {/* Hero "Convivio Navideño" Art — ONLY in waiting state before Card #1 */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -975,12 +1057,12 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   className={cn(
                     "w-auto max-w-[92%] object-contain",
                     isSidebarCollapsed
-                      ? "h-[min(26vh,190px)]"
-                      : "h-[min(22vh,165px)]"
+                      ? "h-[min(28vh,220px)]"
+                      : "h-[min(22vh,175px)]"
                   )}
                 />
 
-                <p className="mt-5 text-xs font-semibold uppercase tracking-[0.14em] text-[#1D4ED8] tabular-nums">
+                <p className="mt-5 text-sm font-bold uppercase tracking-[0.16em] text-[#1D4ED8] tabular-nums xl:text-base">
                   Ronda {meta.roundNumber} · {formatWinModeLabel(meta.winMode)}
                 </p>
 
@@ -988,24 +1070,35 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   className={cn(
                     "mt-2 font-display font-extrabold tracking-[-0.03em] leading-[1.08] text-slate-900",
                     isSidebarCollapsed
-                      ? "text-4xl sm:text-5xl xl:text-6xl"
+                      ? "text-4xl sm:text-5xl xl:text-6xl 2xl:text-7xl"
                       : "text-3xl sm:text-4xl xl:text-5xl"
                   )}
                 >
                   Escanea el QR para unirte
                 </h1>
-                <p className="mt-2.5 text-base text-slate-500 sm:text-lg xl:text-xl">
+                <p className="mt-3 text-lg text-slate-500 sm:text-xl xl:text-2xl">
                   Recibe tu cartón 3×3 único en tu celular y prepárate para jugar.
                 </p>
 
-                <div className="mt-6 inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-2.5">
-                  <Users className="h-5 w-5 text-[#022C70]" />
-                  <span className="font-display text-lg font-bold tabular-nums text-slate-900">
-                    {playersCount}{" "}
-                    <span className="font-sans text-base font-medium text-slate-600">
-                      {playersCount === 1 ? "conectado" : "conectados"}
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <div className="inline-flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-[#F8FAFC] px-6 py-3">
+                    <Users className="h-6 w-6 text-[#022C70]" />
+                    <span className="font-display text-xl font-bold tabular-nums text-slate-900 xl:text-2xl">
+                      {playersCount}{" "}
+                      <span className="font-sans text-lg font-medium text-slate-600">
+                        {playersCount === 1 ? "conectado" : "conectados"}
+                      </span>
                     </span>
-                  </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleQrExpanded(true)}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-[#022C70] px-6 py-3 font-display text-base font-bold text-white shadow-soft transition hover:bg-[#1D4ED8] xl:text-lg"
+                  >
+                    <QrCode className="h-5 w-5" />
+                    Expandir QR (Q)
+                  </button>
                 </div>
               </motion.div>
             ) : (
@@ -1019,26 +1112,26 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                   times: [0, 0.62, 1],
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                className="relative z-10 flex w-full max-w-3xl flex-col items-center text-center"
+                className="relative z-10 flex w-full max-w-5xl flex-col items-center text-center"
               >
-                <span className="rounded-xl bg-[#C8102E] px-4 py-1.5 font-display text-xs font-bold uppercase tracking-[0.14em] tabular-nums text-white shadow-soft sm:text-sm">
+                <span className="rounded-xl bg-[#C8102E] px-5 py-1.5 font-display text-sm font-extrabold uppercase tracking-[0.14em] tabular-nums text-white shadow-soft sm:text-base xl:text-lg">
                   Carta #{revealedTurn}
                 </span>
 
                 <div
                   className={cn(
-                    "my-5 flex items-center justify-center",
+                    "my-4 flex items-center justify-center",
                     isSidebarCollapsed
-                      ? "h-[min(48vh,410px)] w-[min(48vh,410px)]"
-                      : "h-[min(42vh,350px)] w-[min(42vh,350px)]"
+                      ? "h-64 w-64 md:h-80 md:w-80 lg:h-[min(46vh,440px)] lg:w-[min(46vh,440px)]"
+                      : "h-64 w-64 md:h-80 md:w-80 lg:h-[min(44vh,390px)] lg:w-[min(44vh,390px)]"
                   )}
                 >
                   <Image
                     src={displayedCard.imagen}
                     alt={displayedCard.nombre}
-                    width={480}
-                    height={480}
-                    sizes="(min-width: 1280px) 410px, 280px"
+                    width={520}
+                    height={520}
+                    sizes="(min-width: 1280px) 440px, 320px"
                     priority
                     draggable={false}
                     className="h-full w-full object-contain drop-shadow-sm"
@@ -1047,7 +1140,7 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
 
                 <h1
                   className={cn(
-                    "font-display font-extrabold tracking-[-0.03em] leading-[1.05] text-slate-900",
+                    "font-display font-extrabold tracking-[-0.03em] leading-[1.04] text-slate-900",
                     isSidebarCollapsed
                       ? "text-4xl sm:text-5xl xl:text-6xl 2xl:text-7xl"
                       : "text-4xl sm:text-5xl lg:text-6xl"
@@ -1058,26 +1151,77 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
               </motion.div>
             )}
           </AnimatePresence>
+              </div>
 
-          {winnersList.length > 0 && (
-            <div className="absolute inset-x-6 bottom-3 z-10 flex flex-wrap items-center justify-center gap-2.5">
-              {winnersList.map((w) => (
-                <div
-                  key={w.place}
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-soft"
-                >
-                  <Trophy className="h-4 w-4 text-[#022C70]" />
-                  <span className="text-[#1D4ED8]">
-                    {formatPlaceLabel(w.place)}
-                  </span>
-                  <span>{w.playerName}</span>
-                  <span className="font-mono text-xs tabular-nums text-slate-400">
-                    {formatCardNumber(w.cartonNumber)}
-                  </span>
+              {/* Expanded-Mode High-Visibility History Strip for 77" TV */}
+              {isSidebarCollapsed && visibleHistoryCards.length > 0 && (
+                <div className="relative z-10 w-full shrink-0 rounded-2xl border border-slate-200/90 bg-[#F8FAFC]/95 px-4 py-2.5 shadow-2xs">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                      Últimas cartas cantadas
+                    </span>
+                    <span className="font-mono text-xs font-bold tabular-nums text-slate-600">
+                      {visibleHistoryCards.length} / {totalCount}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 xl:grid-cols-8">
+                    {visibleHistoryCards.slice(0, 8).map(({ cardId, turn, card }) => {
+                      if (!card) return null;
+                      const isLatest = !isShuffling && cardId === revealedCardId;
+                      return (
+                        <div
+                          key={`strip-${cardId}-${turn}`}
+                          className={cn(
+                            "flex items-center gap-2 rounded-xl border px-2 py-1.5 transition",
+                            isLatest
+                              ? "border-[#C8102E] bg-red-50/70 ring-1 ring-[#C8102E]/25"
+                              : "border-slate-200/80 bg-white"
+                          )}
+                        >
+                          <CardVisual
+                            card={card}
+                            size="sm"
+                            className="h-11 w-11 shrink-0 xl:h-12 xl:w-12"
+                          />
+                          <div className="min-w-0 flex-1 text-left">
+                            <span
+                              className={cn(
+                                "block font-mono text-[11px] font-bold tabular-nums",
+                                isLatest ? "text-[#C8102E]" : "text-slate-400"
+                              )}
+                            >
+                              #{turn}
+                            </span>
+                            <p className="line-clamp-2 text-xs font-bold leading-tight text-slate-900">
+                              {card.nombre}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              ))}
-            </div>
-          )}
+              )}
+
+              {winnersList.length > 0 && (
+                <div className="relative z-10 flex shrink-0 flex-wrap items-center justify-center gap-2.5">
+                  {winnersList.map((w) => (
+                    <div
+                      key={w.place}
+                      className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 py-1.5 text-sm font-semibold text-slate-900 shadow-soft"
+                    >
+                      <Trophy className="h-4 w-4 text-[#022C70]" />
+                      <span className="text-[#1D4ED8]">
+                        {formatPlaceLabel(w.place)}
+                      </span>
+                      <span>{w.playerName}</span>
+                      <span className="font-mono text-xs tabular-nums text-slate-400">
+                        {formatCardNumber(w.cartonNumber)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </motion.section>
@@ -1145,25 +1289,38 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={qrSaving}
-                    onClick={handleToggleQr}
-                    aria-expanded={isQrVisible}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:opacity-50"
-                  >
-                    {isQrVisible ? (
-                      <>
-                        <EyeOff className="h-3.5 w-3.5" />
-                        Ocultar QR
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="h-3.5 w-3.5" />
-                        Mostrar QR
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={qrExpandedSaving}
+                      onClick={() => void handleToggleQrExpanded(true)}
+                      title="Expandir código QR a tamaño gigante (Tecla Q)"
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/70 px-2 py-1 text-[11px] font-bold text-[#022C70] transition hover:bg-blue-100 disabled:opacity-50"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Expandir
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={qrSaving}
+                      onClick={handleToggleQr}
+                      aria-expanded={isQrVisible}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 disabled:opacity-50"
+                    >
+                      {isQrVisible ? (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" />
+                          Ocultar QR
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3.5 w-3.5" />
+                          Mostrar QR
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Body: QR when visible; compact active players ONLY when bottom card shows Loteria History */}
@@ -1365,13 +1522,29 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
         </AnimatePresence>
       </main>
 
-      {/* Auto-Hiding Corner Stage, Voice & Fullscreen Controls */}
+      {/* Auto-Hiding Corner Stage, QR, Voice & Fullscreen Controls */}
       <div
         className={cn(
           "fixed right-5 bottom-5 z-30 flex items-center gap-2 transition-opacity duration-300",
           controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
         )}
       >
+        <button
+          type="button"
+          disabled={qrExpandedSaving}
+          onClick={() => void handleToggleQrExpanded()}
+          title="Expandir o compactar QR gigante (Atajo: tecla Q)"
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold shadow-card backdrop-blur-md transition disabled:opacity-60",
+            isQrExpanded
+              ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+              : "border-slate-200 bg-white/95 text-slate-800 hover:bg-white"
+          )}
+        >
+          <QrCode className="h-3.5 w-3.5" />
+          {isQrExpanded ? "Compactar QR (Q)" : "Expandir QR (Q)"}
+        </button>
+
         <button
           type="button"
           disabled={focusModeSaving}
@@ -1437,6 +1610,72 @@ export function ProjectorScreen({ initialAssets }: ProjectorScreenProps) {
           )}
         </button>
       </div>
+
+      {/* Giant Expandable QR Modal Overlay for 77" TV (Synchronized via DynamoDB + Shortcut `Q`) */}
+      <AnimatePresence>
+        {isQrExpanded && (
+          <motion.div
+            key="giant-qr-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => void handleToggleQrExpanded(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-6 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ type: "spring", stiffness: 320, damping: 26 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative flex w-full max-w-2xl flex-col items-center overflow-hidden rounded-[2.25rem] border border-slate-200/90 bg-white px-8 pt-6 pb-8 text-center shadow-2xl sm:px-12 sm:pt-7 sm:pb-10"
+            >
+              <div className="absolute inset-x-0 top-0 h-2 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]" />
+
+              <div className="mt-1 flex w-full items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3.5 py-1.5 text-xs font-bold text-slate-700">
+                  <Users className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  <span className="tabular-nums">
+                    {playersCount}{" "}
+                    {playersCount === 1 ? "conectado" : "conectados"}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={qrExpandedSaving}
+                  onClick={() => void handleToggleQrExpanded(false)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-[#F8FAFC] px-4 py-1.5 font-display text-xs font-bold text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Compactar QR (Q)
+                </button>
+              </div>
+
+              <h2 className="mt-4 font-display text-3xl font-black tracking-[-0.03em] text-slate-900 sm:text-4xl">
+                📲 Escanea para unirte al juego
+              </h2>
+
+              <div className="mt-6 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-2xl">
+                <QRCodeSVG
+                  value={joinUrl}
+                  size={440}
+                  level="M"
+                  includeMargin={false}
+                  fgColor="#022C70"
+                  bgColor="#FFFFFF"
+                  className="h-[min(52vh,440px)] w-[min(52vh,440px)]"
+                />
+              </div>
+
+              <p className="mt-5 max-w-full break-all rounded-2xl border border-slate-200/80 bg-[#F8FAFC] px-5 py-2.5 font-mono text-xl font-bold tracking-tight text-[#022C70] sm:text-2xl">
+                {shortJoinUrl}
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Corporate Festive Winner Overlay */}
       <AnimatePresence>

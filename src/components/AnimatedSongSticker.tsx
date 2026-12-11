@@ -59,11 +59,11 @@ export function AnimatedSongSticker({
     variant === "projector"
       ? expanded
         ? isRevealed
-          ? "w-full max-w-4xl max-h-[24vh] aspect-[3/1]"
-          : "w-full max-w-5xl max-h-[38vh] aspect-[3/1]"
+          ? "w-full max-w-[1320px] h-40 md:h-48 max-h-[28vh]"
+          : "w-full max-w-[1520px] h-52 md:h-64 xl:h-72 max-h-[42vh]"
         : isRevealed
-          ? "w-full max-w-3xl max-h-[22vh] aspect-[3/1]"
-          : "w-full max-w-4xl max-h-[34vh] aspect-[3/1]"
+          ? "w-full max-w-4xl h-36 md:h-44 max-h-[24vh]"
+          : "w-full max-w-5xl h-48 md:h-56 max-h-[36vh]"
       : variant === "player"
         ? "w-full max-w-sm aspect-[3/1]"
         : "w-36 aspect-[3/1]";

@@ -9,6 +9,7 @@ import {
   removePlayerFromGame,
   resolvePlayerClaim,
   setGameProjectorFocusMode,
+  setGameProjectorQrExpanded,
   setGameQrVisible,
   setGameRoundNumber,
   setGameWinMode,
@@ -64,6 +65,7 @@ export async function POST(request: NextRequest) {
       prizeDelivered?: boolean;
       qrVisible?: boolean;
       projectorFocusMode?: boolean;
+      projectorQrExpanded?: boolean;
       prizeEligible?: boolean;
       roundNumber?: number;
       clearHistoricalWinners?: boolean;
@@ -71,6 +73,7 @@ export async function POST(request: NextRequest) {
       subAction?: string;
       questionIndex?: number;
       durationSec?: number;
+      triviaDefaultSeconds?: number;
       question?: string | TriviaQuestionPayload;
       questionId?: string;
       fromIndex?: number;
@@ -254,6 +257,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true, state });
       }
 
+      case "TOGGLE_PROJECTOR_QR_EXPANDED": {
+        if (!gameId || typeof body.projectorQrExpanded !== "boolean") {
+          return NextResponse.json(
+            {
+              error:
+                "gameId y projectorQrExpanded (boolean) son obligatorios.",
+            },
+            { status: 400 }
+          );
+        }
+        const state = await setGameProjectorQrExpanded(
+          gameId,
+          body.projectorQrExpanded,
+          { includeAdminFields: true }
+        );
+        return NextResponse.json({ ok: true, state });
+      }
+
       case "SET_ROUND_NUMBER": {
         if (!gameId || typeof body.roundNumber !== "number") {
           return NextResponse.json(
@@ -303,6 +324,7 @@ export async function POST(request: NextRequest) {
           subAction: body.subAction as TriviaAdminSubAction,
           questionIndex: body.questionIndex,
           durationSec: body.durationSec,
+          triviaDefaultSeconds: body.triviaDefaultSeconds,
           question:
             typeof body.question === "object" && body.question !== null
               ? body.question
@@ -312,6 +334,21 @@ export async function POST(request: NextRequest) {
           toIndex: body.toIndex,
           orderedIds: body.orderedIds,
           questions: body.questions,
+        });
+        return NextResponse.json({ ok: true, state });
+      }
+
+      case "UNLOCK_TRIVIA_QUESTION": {
+        if (!gameId || !body.questionId) {
+          return NextResponse.json(
+            { error: "gameId y questionId son obligatorios para UNLOCK_TRIVIA_QUESTION." },
+            { status: 400 }
+          );
+        }
+        const state = await runTriviaAdminAction({
+          gameId,
+          subAction: "UNLOCK_TRIVIA_QUESTION",
+          questionId: body.questionId,
         });
         return NextResponse.json({ ok: true, state });
       }

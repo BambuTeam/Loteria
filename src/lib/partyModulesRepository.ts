@@ -356,6 +356,8 @@ export async function setActiveModule(
 export type TriviaAdminSubAction =
   | "SELECT_QUESTION"
   | "START_QUESTION"
+  | "SET_TRIVIA_DEFAULT_SECONDS"
+  | "UNLOCK_TRIVIA_QUESTION"
   | "REVEAL_ANSWER"
   | "SHOW_LEADERBOARD"
   | "SHOW_TRIVIA_PODIUM"
@@ -374,7 +376,7 @@ export interface TriviaQuestionPayload {
   question: string;
   options: [string, string, string, string];
   correctIndex: number;
-  timeLimitSec?: number;
+  timeLimitSec?: number | null;
   category?: string;
   isBonus?: boolean;
 }
@@ -384,6 +386,7 @@ export async function runTriviaAdminAction(params: {
   subAction: TriviaAdminSubAction;
   questionIndex?: number;
   durationSec?: number;
+  triviaDefaultSeconds?: number;
   question?: TriviaQuestionPayload;
   questionId?: string;
   fromIndex?: number;
@@ -418,8 +421,61 @@ export async function runTriviaAdminAction(params: {
       trivia.questionOpenedAt = null;
       trivia.triviaPodiumRevealed = false;
       trivia.durationSec = sanitizeTimeLimitSec(
-        targetQ?.timeLimitSec ?? trivia.durationSec
+        targetQ?.timeLimitSec ??
+          trivia.triviaDefaultSeconds ??
+          DEFAULT_TRIVIA_TIME_LIMIT_SEC
       );
+      break;
+    }
+
+    case "SET_TRIVIA_DEFAULT_SECONDS": {
+      const prevDefault = sanitizeTimeLimitSec(
+        trivia.triviaDefaultSeconds,
+        DEFAULT_TRIVIA_TIME_LIMIT_SEC
+      );
+      const nextDefault = sanitizeTimeLimitSec(
+        params.triviaDefaultSeconds ?? params.durationSec,
+        prevDefault
+      );
+      trivia.triviaDefaultSeconds = nextDefault;
+      // Preserve explicit custom per-question overrides while migrating questions
+      // that merely stored the previous default so they inherit the new global timer.
+      trivia.questions = trivia.questions.map((q) => {
+        if (q.timeLimitSec === prevDefault) {
+          const { timeLimitSec: _inherited, ...rest } = q;
+          void _inherited;
+          return rest;
+        }
+        return q;
+      });
+      if (trivia.status === "IDLE") {
+        const activeQ = trivia.questions[trivia.currentQuestionIndex];
+        trivia.durationSec = sanitizeTimeLimitSec(
+          activeQ?.timeLimitSec ?? nextDefault,
+          nextDefault
+        );
+      }
+      break;
+    }
+
+    case "UNLOCK_TRIVIA_QUESTION": {
+      const targetId = (
+        params.questionId ??
+        trivia.questions[trivia.currentQuestionIndex]?.id ??
+        ""
+      ).trim();
+      if (!targetId) {
+        throw new Error("questionId es obligatorio para desbloquear la pregunta.");
+      }
+      trivia.playedQuestionIds = trivia.playedQuestionIds.filter(
+        (id) => id !== targetId
+      );
+      const activeQ = trivia.questions[trivia.currentQuestionIndex];
+      if (activeQ && activeQ.id === targetId && trivia.status === "REVEAL") {
+        trivia.status = "IDLE";
+        trivia.questionStartedAt = null;
+        trivia.questionOpenedAt = null;
+      }
       break;
     }
 
@@ -436,7 +492,7 @@ export async function runTriviaAdminAction(params: {
 
       if (trivia.playedQuestionIds.includes(targetQ.id)) {
         throw new Error(
-          "Esta pregunta ya fue proyectada. Presiona 'Reiniciar puntajes' si deseas volver a jugar la Trivia desde cero."
+          "Esta pregunta ya fue proyectada. Usa 'Desbloquear' si necesitas proyectarla nuevamente."
         );
       }
 
@@ -449,15 +505,20 @@ export async function runTriviaAdminAction(params: {
       trivia.questionOpenedAt = now;
       trivia.triviaPodiumRevealed = false;
       trivia.playedQuestionIds = [...trivia.playedQuestionIds, targetQ.id];
+      const fallbackDefault = sanitizeTimeLimitSec(
+        trivia.triviaDefaultSeconds,
+        DEFAULT_TRIVIA_TIME_LIMIT_SEC
+      );
       if (
         typeof params.durationSec === "number" &&
         params.durationSec >= 5 &&
-        params.durationSec <= 90
+        params.durationSec <= 120
       ) {
         trivia.durationSec = Math.floor(params.durationSec);
       } else {
         trivia.durationSec = sanitizeTimeLimitSec(
-          targetQ.timeLimitSec ?? trivia.durationSec
+          targetQ.timeLimitSec ?? fallbackDefault,
+          fallbackDefault
         );
       }
       trivia.answersByQuestion = nextAnswers;
@@ -519,7 +580,9 @@ export async function runTriviaAdminAction(params: {
         trivia.questionOpenedAt = null;
         trivia.triviaPodiumRevealed = false;
         trivia.durationSec = sanitizeTimeLimitSec(
-          nextQ?.timeLimitSec ?? trivia.durationSec
+          nextQ?.timeLimitSec ??
+            trivia.triviaDefaultSeconds ??
+            DEFAULT_TRIVIA_TIME_LIMIT_SEC
         );
       }
       break;
@@ -568,7 +631,11 @@ export async function runTriviaAdminAction(params: {
       nextQuestions[existingIdx] = updated;
       trivia.questions = nextQuestions;
       if (existingIdx === trivia.currentQuestionIndex && trivia.status === "IDLE") {
-        trivia.durationSec = sanitizeTimeLimitSec(updated.timeLimitSec);
+        trivia.durationSec = sanitizeTimeLimitSec(
+          updated.timeLimitSec ??
+            trivia.triviaDefaultSeconds ??
+            DEFAULT_TRIVIA_TIME_LIMIT_SEC
+        );
       }
       trivia.questionsCustomized = true;
       trivia.bankVersion = TRIVIA_BANK_VERSION;
@@ -708,7 +775,10 @@ export async function runTriviaAdminAction(params: {
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
       trivia.questionOpenedAt = null;
-      trivia.durationSec = DEFAULT_TRIVIA_TIME_LIMIT_SEC;
+      trivia.durationSec = sanitizeTimeLimitSec(
+        trivia.triviaDefaultSeconds,
+        DEFAULT_TRIVIA_TIME_LIMIT_SEC
+      );
       trivia.playedQuestionIds = [];
       trivia.triviaPodiumRevealed = false;
       trivia.triviaPodiumRevealedAtMs = null;
@@ -719,12 +789,17 @@ export async function runTriviaAdminAction(params: {
     }
 
     case "RESET_TRIVIA": {
+      const globalDefault = sanitizeTimeLimitSec(
+        trivia.triviaDefaultSeconds,
+        DEFAULT_TRIVIA_TIME_LIMIT_SEC
+      );
       trivia.status = "IDLE";
       trivia.currentQuestionIndex = 0;
       trivia.questionStartedAt = null;
       trivia.questionOpenedAt = null;
       trivia.durationSec = sanitizeTimeLimitSec(
-        trivia.questions[0]?.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC
+        trivia.questions[0]?.timeLimitSec ?? globalDefault,
+        globalDefault
       );
       trivia.playedQuestionIds = [];
       trivia.triviaPodiumRevealed = false;

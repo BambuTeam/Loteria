@@ -747,6 +747,7 @@ export async function getGameState(
       winners: resolvedMeta.winners ?? {},
       qrVisible: resolvedMeta.qrVisible !== false,
       projectorFocusMode: resolvedMeta.projectorFocusMode !== false,
+      projectorQrExpanded: Boolean(resolvedMeta.projectorQrExpanded),
       activeModule: normalizeActiveModule(resolvedMeta.activeModule),
       modules: normalizedModules,
       createdAt: resolvedMeta.createdAt,
@@ -893,6 +894,7 @@ export async function createOrResetGame(params: {
     winners: {},
     qrVisible: existingMeta?.qrVisible !== false,
     projectorFocusMode: existingMeta?.projectorFocusMode !== false,
+    projectorQrExpanded: Boolean(existingMeta?.projectorQrExpanded),
     activeModule: normalizeActiveModule(existingMeta?.activeModule),
     modules: normalizePartyModules(existingMeta?.modules),
     createdAt: existingMeta?.createdAt ?? now,
@@ -1257,6 +1259,53 @@ export async function setGameProjectorFocusMode(
 }
 
 /**
+ * TOGGLE_PROJECTOR_QR_EXPANDED:
+ * Persists `projectorQrExpanded` in `GAME#${gameId} | SK: METADATA` so `/proyector`
+ * and `/control-admin` stay synchronized when expanding or compacting the giant 77" TV QR modal.
+ */
+export async function setGameProjectorQrExpanded(
+  gameId: string,
+  projectorQrExpanded: boolean,
+  options?: { includeAdminFields?: boolean }
+): Promise<GameStateResponse> {
+  const cleanId = sanitizeGameId(gameId);
+  if (!cleanId) throw new Error("El ID de partida (gameId) es obligatorio.");
+
+  const doc = getDynamoDocClient();
+  const pk = gamePk(cleanId);
+  const now = Date.now();
+  const value = Boolean(projectorQrExpanded);
+
+  if (doc) {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: pk, SK: "METADATA" },
+        UpdateExpression:
+          "SET projectorQrExpanded = :expanded, updatedAt = :now",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: {
+          ":expanded": value,
+          ":now": now,
+        },
+      })
+    );
+  } else {
+    const meta = getMemTable().get(pk)?.get("METADATA") as
+      | GameMetadataItem
+      | undefined;
+    if (!meta) throw new Error("La partida no existe.");
+    getMemPartition(pk).set("METADATA", {
+      ...meta,
+      projectorQrExpanded: value,
+      updatedAt: now,
+    });
+  }
+
+  return getGameState(cleanId, options);
+}
+
+/**
  * SET_ROUND_NUMBER (Admin):
  * Manually sets `roundNumber` on `GAME#${gameId} | SK: METADATA`.
  */
@@ -1367,6 +1416,7 @@ export async function hardResetEvent(params: {
     winners: {},
     qrVisible: true,
     projectorFocusMode: true,
+    projectorQrExpanded: false,
     activeModule: "LOTERIA",
     modules: createDefaultPartyModules(),
     createdAt: now,

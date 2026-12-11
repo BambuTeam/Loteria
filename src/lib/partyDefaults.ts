@@ -130,6 +130,7 @@ export function createDefaultPartyModules(): PartyModulesState {
       currentQuestionIndex: 0,
       questionStartedAt: null,
       questionOpenedAt: null,
+      triviaDefaultSeconds: DEFAULT_TRIVIA_TIME_LIMIT_SEC,
       durationSec: DEFAULT_TRIVIA_TIME_LIMIT_SEC,
       questions: cloneDefaultTriviaQuestions(),
       playedQuestionIds: [],
@@ -203,22 +204,36 @@ export function normalizePartyModules(
     (rawTrivia?.bankVersion ?? 1) < TRIVIA_BANK_VERSION &&
     isLegacyDefaultTriviaBank(rawTrivia?.questions);
 
+  const normalizedTriviaDefaultSec = sanitizeTimeLimitSec(
+    rawTrivia?.triviaDefaultSeconds,
+    DEFAULT_TRIVIA_TIME_LIMIT_SEC
+  );
+
   const normalizedTriviaQuestions: TriviaQuestion[] =
     rawTrivia?.questions &&
     rawTrivia.questions.length > 0 &&
     !shouldUpgradeLegacyTrivia
-      ? rawTrivia.questions.map((q) => ({
-          ...q,
-          options: [
-            String(q.options?.[0] ?? ""),
-            String(q.options?.[1] ?? ""),
-            String(q.options?.[2] ?? ""),
-            String(q.options?.[3] ?? ""),
-          ] as [string, string, string, string],
-          correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
-          timeLimitSec: sanitizeTimeLimitSec(q.timeLimitSec),
-          ...(q.isBonus ? { isBonus: true } : {}),
-        }))
+      ? rawTrivia.questions.map((q) => {
+          const hasExplicitTime =
+            typeof q.timeLimitSec === "number" && Number.isFinite(q.timeLimitSec);
+          return {
+            ...q,
+            options: [
+              String(q.options?.[0] ?? ""),
+              String(q.options?.[1] ?? ""),
+              String(q.options?.[2] ?? ""),
+              String(q.options?.[3] ?? ""),
+            ] as [string, string, string, string],
+            correctIndex: Math.max(
+              0,
+              Math.min(3, Math.floor(Number(q.correctIndex) || 0))
+            ),
+            ...(hasExplicitTime
+              ? { timeLimitSec: sanitizeTimeLimitSec(q.timeLimitSec) }
+              : {}),
+            ...(q.isBonus ? { isBonus: true } : {}),
+          };
+        })
       : defaults.trivia.questions;
 
   const clampedTriviaIndex = Math.max(
@@ -263,6 +278,11 @@ export function normalizePartyModules(
     trivia: {
       ...defaults.trivia,
       ...(rawTrivia ?? {}),
+      triviaDefaultSeconds: normalizedTriviaDefaultSec,
+      durationSec: sanitizeTimeLimitSec(
+        rawTrivia?.durationSec,
+        normalizedTriviaDefaultSec
+      ),
       questionOpenedAt:
         rawTrivia?.questionOpenedAt ?? rawTrivia?.questionStartedAt ?? null,
       currentQuestionIndex: clampedTriviaIndex,

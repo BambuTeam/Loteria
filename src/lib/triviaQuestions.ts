@@ -240,18 +240,24 @@ export const DEFAULT_TRIVIA_QUESTIONS: readonly TriviaQuestion[] = [
 ];
 
 export function cloneDefaultTriviaQuestions(): TriviaQuestion[] {
-  return DEFAULT_TRIVIA_QUESTIONS.map((q) => ({
-    ...q,
-    options: [...q.options] as [string, string, string, string],
-    timeLimitSec: q.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC,
-    ...(q.isBonus ? { isBonus: true } : {}),
-  }));
+  return DEFAULT_TRIVIA_QUESTIONS.map((q) => {
+    const { timeLimitSec: _unusedDefaultTime, ...rest } = q;
+    void _unusedDefaultTime;
+    return {
+      ...rest,
+      options: [...q.options] as [string, string, string, string],
+      ...(q.isBonus ? { isBonus: true } : {}),
+    };
+  });
 }
 
-export function sanitizeTimeLimitSec(raw: unknown): number {
+export function sanitizeTimeLimitSec(
+  raw: unknown,
+  fallback = DEFAULT_TRIVIA_TIME_LIMIT_SEC
+): number {
   const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_TRIVIA_TIME_LIMIT_SEC;
-  return Math.max(5, Math.min(90, Math.floor(n)));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(5, Math.min(120, Math.floor(n)));
 }
 
 export function sanitizeTriviaQuestionInput(input: {
@@ -259,7 +265,7 @@ export function sanitizeTriviaQuestionInput(input: {
   question: string;
   options: unknown;
   correctIndex: number;
-  timeLimitSec?: number;
+  timeLimitSec?: number | null;
   category?: string;
   isBonus?: boolean;
 }): TriviaQuestion {
@@ -284,12 +290,20 @@ export function sanitizeTriviaQuestionInput(input: {
     ? Math.max(0, Math.min(3, Math.floor(rawCorrect)))
     : 0;
 
+  const hasCustomTime =
+    input.timeLimitSec !== undefined &&
+    input.timeLimitSec !== null &&
+    String(input.timeLimitSec).trim() !== "" &&
+    Number.isFinite(Number(input.timeLimitSec));
+
   return {
     id: String(input.id).trim(),
     question: questionText,
     options: cleanOptions as [string, string, string, string],
     correctIndex,
-    timeLimitSec: sanitizeTimeLimitSec(input.timeLimitSec),
+    ...(hasCustomTime
+      ? { timeLimitSec: sanitizeTimeLimitSec(input.timeLimitSec) }
+      : {}),
     category: input.category?.trim().slice(0, 48) || "Cultura Tritech",
     ...(input.isBonus ? { isBonus: true } : {}),
   };

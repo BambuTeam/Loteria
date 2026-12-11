@@ -29,6 +29,7 @@ import {
   Square,
   Trash2,
   Trophy,
+  Unlock,
   Users,
   Volume2,
   X,
@@ -157,10 +158,12 @@ export function PartyModulesAdminPanel({
 // 1. TRIVIA ADMIN
 // ============================================================================
 
+const TRIVIA_TIME_PRESETS = [10, 15, 20, 30, 45] as const;
+
 interface TriviaQuestionDraft {
   question: string;
   category: string;
-  timeLimitSec: number;
+  timeLimitSec?: number | null;
   options: [string, string, string, string];
   correctIndex: number;
   isBonus?: boolean;
@@ -168,12 +171,14 @@ interface TriviaQuestionDraft {
 
 function TriviaQuestionForm({
   initial,
+  globalDefaultSeconds,
   submitLabel,
   busy,
   onCancel,
   onSubmit,
 }: {
   initial: TriviaQuestionDraft;
+  globalDefaultSeconds: number;
   submitLabel: string;
   busy: boolean;
   onCancel: () => void;
@@ -181,12 +186,19 @@ function TriviaQuestionForm({
 }) {
   const [question, setQuestion] = useState(initial.question);
   const [category, setCategory] = useState(initial.category);
-  const [timeLimitSec, setTimeLimitSec] = useState(initial.timeLimitSec);
+  const [timeLimitInput, setTimeLimitInput] = useState(
+    initial.timeLimitSec ? String(initial.timeLimitSec) : ""
+  );
   const [options, setOptions] = useState<[string, string, string, string]>([
     ...initial.options,
   ] as [string, string, string, string]);
   const [correctIndex, setCorrectIndex] = useState(initial.correctIndex);
   const [isBonus, setIsBonus] = useState(Boolean(initial.isBonus));
+
+  const parsedCustomTime =
+    timeLimitInput.trim() !== "" && Number.isFinite(Number(timeLimitInput))
+      ? Math.max(5, Math.min(120, Math.floor(Number(timeLimitInput))))
+      : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,7 +206,7 @@ function TriviaQuestionForm({
     await onSubmit({
       question: question.trim(),
       category: category.trim() || (isBonus ? "Pregunta Bonus" : "Cultura Tritech"),
-      timeLimitSec: Math.max(5, Math.min(90, Math.floor(timeLimitSec) || 20)),
+      timeLimitSec: parsedCustomTime,
       options: options.map((o) => o.trim()) as [string, string, string, string],
       correctIndex,
       isBonus,
@@ -207,7 +219,7 @@ function TriviaQuestionForm({
       className="space-y-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-4"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-        <div className="sm:col-span-7">
+        <div className="sm:col-span-6">
           <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
             Pregunta
           </label>
@@ -234,22 +246,31 @@ function TriviaQuestionForm({
             className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
           />
         </div>
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-3">
           <label className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-            Tiempo (s)
+            Tiempo fijo (s) · opcional
           </label>
-          <input
-            type="number"
-            min={5}
-            max={90}
-            value={timeLimitSec}
-            onChange={(e) =>
-              setTimeLimitSec(
-                Math.max(5, Math.min(90, Number(e.target.value) || 20))
-              )
-            }
-            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center font-mono text-sm font-bold tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={5}
+              max={120}
+              value={timeLimitInput}
+              onChange={(e) => setTimeLimitInput(e.target.value)}
+              placeholder={`Global (${globalDefaultSeconds}s)`}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center font-mono text-sm font-bold tabular-nums text-slate-900 placeholder:font-sans placeholder:text-xs placeholder:font-medium placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none"
+            />
+            {timeLimitInput.trim() !== "" && (
+              <button
+                type="button"
+                onClick={() => setTimeLimitInput("")}
+                title="Usar tiempo global"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-slate-50 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -307,7 +328,12 @@ function TriviaQuestionForm({
             <strong className="text-emerald-700">
               Opción {OPTION_LETTERS[correctIndex]}
             </strong>{" "}
-            · Límite: <strong className="text-slate-700">{timeLimitSec}s</strong>
+            · Límite:{" "}
+            <strong className="text-slate-700">
+              {parsedCustomTime
+                ? `${parsedCustomTime}s (fijo)`
+                : `${globalDefaultSeconds}s (global)`}
+            </strong>
           </span>
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-0.5 text-[11px] font-bold text-amber-800">
             <input
@@ -377,8 +403,10 @@ function TriviaAdminSection({
   const allDoneAndRevealed =
     allQuestionsPlayed && trivia.status !== "QUESTION";
 
-  const [durationSec, setDurationSec] = useState(
-    currentQ?.timeLimitSec ?? trivia.durationSec ?? 20
+  const globalDefaultSeconds = trivia.triviaDefaultSeconds ?? 20;
+  const effectiveCurrentSeconds = currentQ?.timeLimitSec ?? globalDefaultSeconds;
+  const [globalSecondsInput, setGlobalSecondsInput] = useState(
+    String(globalDefaultSeconds)
   );
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(
@@ -392,8 +420,29 @@ function TriviaAdminSection({
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setDurationSec(currentQ?.timeLimitSec ?? trivia.durationSec ?? 20);
-  }, [currentQ?.id, currentQ?.timeLimitSec, trivia.durationSec]);
+    setGlobalSecondsInput(String(globalDefaultSeconds));
+  }, [globalDefaultSeconds]);
+
+  const handleSaveGlobalSeconds = async (rawVal: number) => {
+    const clamped = Math.max(5, Math.min(120, Math.floor(rawVal) || 20));
+    setGlobalSecondsInput(String(clamped));
+    if (clamped === globalDefaultSeconds) return;
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "SET_TRIVIA_DEFAULT_SECONDS",
+      triviaDefaultSeconds: clamped,
+    });
+    flashNotice(`Tiempo global de Trivia actualizado a ${clamped}s.`);
+  };
+
+  const handleUnlockQuestion = async (questionId: string) => {
+    await onAdminAction({
+      action: "TRIVIA_ACTION",
+      subAction: "UNLOCK_TRIVIA_QUESTION",
+      questionId,
+    });
+    flashNotice("Pregunta desbloqueada. Ya puedes volver a proyectarla.");
+  };
 
   useEffect(() => {
     return () => {
@@ -516,22 +565,60 @@ function TriviaAdminSection({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold text-slate-600">
-              <span>Segundos:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Editable Global Countdown Selector (Quick Presets + 5..120 Numeric Input) */}
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1">
+              <span className="inline-flex items-center gap-1 px-1.5 text-[11px] font-semibold text-slate-500">
+                <Clock className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                Segundos:
+              </span>
+              {TRIVIA_TIME_PRESETS.map((preset) => {
+                const isSelected = globalDefaultSeconds === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSaveGlobalSeconds(preset)}
+                    className={cn(
+                      "rounded-lg px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition disabled:opacity-50",
+                      isSelected
+                        ? "bg-[#1D4ED8] text-white shadow-xs"
+                        : "bg-white text-slate-600 ring-1 ring-slate-200/80 hover:bg-blue-50 hover:text-[#1D4ED8]"
+                    )}
+                  >
+                    {preset}s
+                  </button>
+                );
+              })}
               <input
                 type="number"
                 min={5}
-                max={90}
-                value={durationSec}
-                onChange={(e) =>
-                  setDurationSec(
-                    Math.max(5, Math.min(90, Number(e.target.value) || 20))
-                  )
-                }
-                className="w-12 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-center font-mono text-xs font-bold tabular-nums text-slate-900"
+                max={120}
+                disabled={busy}
+                aria-label="Segundos globales de Trivia (5 a 120)"
+                value={globalSecondsInput}
+                onChange={(e) => setGlobalSecondsInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = Number(globalSecondsInput);
+                  if (Number.isFinite(parsed)) {
+                    void handleSaveGlobalSeconds(parsed);
+                  } else {
+                    setGlobalSecondsInput(String(globalDefaultSeconds));
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const parsed = Number(globalSecondsInput);
+                    if (Number.isFinite(parsed)) {
+                      void handleSaveGlobalSeconds(parsed);
+                    }
+                  }
+                }}
+                className="ml-0.5 w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center font-mono text-xs font-bold tabular-nums text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
               />
-            </label>
+            </div>
 
             <button
               type="button"
@@ -583,7 +670,8 @@ function TriviaAdminSection({
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-600">
                   <Clock className="h-3 w-3 text-[#1D4ED8]" />
-                  {currentQ.timeLimitSec ?? 20}s
+                  {effectiveCurrentSeconds}s
+                  {currentQ.timeLimitSec ? " (fijo)" : ""}
                 </span>
               </div>
               <span className="font-display text-xs font-bold tabular-nums text-[#1D4ED8]">
@@ -687,13 +775,13 @@ function TriviaAdminSection({
                     action: "TRIVIA_ACTION",
                     subAction: "START_QUESTION",
                     questionIndex: trivia.currentQuestionIndex,
-                    durationSec,
+                    durationSec: effectiveCurrentSeconds,
                   })
                 }
                 title={
                   isStartLocked
-                    ? "Esta pregunta ya fue proyectada. Usa 'Reiniciar puntajes' para jugarla de nuevo."
-                    : "Lanzar esta pregunta en vivo ahora"
+                    ? "Esta pregunta ya fue proyectada. Usa 'Desbloquear' si deseas proyectarla de nuevo."
+                    : `Lanzar esta pregunta en vivo ahora (${effectiveCurrentSeconds}s)`
                 }
                 className={cn(
                   "inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-display text-xs font-bold transition disabled:cursor-not-allowed",
@@ -710,10 +798,23 @@ function TriviaAdminSection({
                 ) : (
                   <>
                     <Play className="h-3.5 w-3.5" />
-                    Iniciar Pregunta
+                    Iniciar Pregunta ({effectiveCurrentSeconds}s)
                   </>
                 )}
               </button>
+
+              {isStartLocked && currentQ && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleUnlockQuestion(currentQ.id)}
+                  title="Desbloquear esta pregunta para poder proyectarla nuevamente"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 font-display text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                >
+                  <Unlock className="h-3.5 w-3.5 text-amber-700" />
+                  🔓 Desbloquear
+                </button>
+              )}
 
               <button
                 type="button"
@@ -927,10 +1028,11 @@ function TriviaAdminSection({
               initial={{
                 question: "",
                 category: "Cultura Tritech",
-                timeLimitSec: 20,
+                timeLimitSec: null,
                 options: ["", "", "", ""],
                 correctIndex: 0,
               }}
+              globalDefaultSeconds={globalDefaultSeconds}
               submitLabel="Agregar pregunta"
               busy={busy}
               onCancel={() => setShowAddForm(false)}
@@ -1037,7 +1139,9 @@ function TriviaAdminSection({
                         <p className="truncate text-[11px] text-slate-500">
                           {q.category || "Cultura Tritech"} ·{" "}
                           <span className="font-mono font-semibold text-slate-600">
-                            {q.timeLimitSec ?? 20}s
+                            {q.timeLimitSec
+                              ? `${q.timeLimitSec}s (fijo)`
+                              : `${globalDefaultSeconds}s`}
                           </span>{" "}
                           · Correcta:{" "}
                           <span className="font-semibold text-emerald-700">
@@ -1049,37 +1153,44 @@ function TriviaAdminSection({
                     </button>
                   </div>
 
-                  {/* Row Action Controls: Launch (locked if played), Reorder Up/Down, Edit, Delete */}
+                  {/* Row Action Controls: Launch (locked if played) + Unlock, Reorder Up/Down, Edit, Delete */}
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busy || isPlayed}
-                      onClick={() =>
-                        onAdminAction({
-                          action: "TRIVIA_ACTION",
-                          subAction: "START_QUESTION",
-                          questionIndex: idx,
-                          durationSec: q.timeLimitSec ?? durationSec,
-                        })
-                      }
-                      title={
-                        isPlayed
-                          ? "Ya proyectada (reinicia puntajes para volver a lanzarla)"
-                          : "Iniciar esta pregunta en vivo ahora"
-                      }
-                      className={cn(
-                        "flex h-8 w-8 items-center justify-center rounded-lg border transition disabled:cursor-not-allowed",
-                        isPlayed
-                          ? "border-slate-200 bg-slate-100 text-slate-400"
-                          : "border-blue-200 bg-blue-50 text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white disabled:opacity-40"
-                      )}
-                    >
-                      {isPlayed ? (
-                        <Lock className="h-3.5 w-3.5" />
-                      ) : (
+                    {isPlayed ? (
+                      <>
+                        <span
+                          title="Ya proyectada"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleUnlockQuestion(q.id)}
+                          title="Desbloquear esta pregunta para poder proyectarla de nuevo"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-amber-800 transition hover:bg-amber-100 disabled:opacity-40"
+                        >
+                          <Unlock className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          onAdminAction({
+                            action: "TRIVIA_ACTION",
+                            subAction: "START_QUESTION",
+                            questionIndex: idx,
+                            durationSec: q.timeLimitSec ?? globalDefaultSeconds,
+                          })
+                        }
+                        title={`Iniciar esta pregunta en vivo ahora (${q.timeLimitSec ?? globalDefaultSeconds}s)`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#1D4ED8] transition hover:bg-[#1D4ED8] hover:text-white disabled:opacity-40"
+                      >
                         <Play className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1161,7 +1272,7 @@ function TriviaAdminSection({
                       initial={{
                         question: q.question,
                         category: q.category || "Cultura Tritech",
-                        timeLimitSec: q.timeLimitSec ?? 20,
+                        timeLimitSec: q.timeLimitSec ?? null,
                         options: [...q.options] as [
                           string,
                           string,
@@ -1171,6 +1282,7 @@ function TriviaAdminSection({
                         correctIndex: q.correctIndex,
                         isBonus: Boolean(q.isBonus),
                       }}
+                      globalDefaultSeconds={globalDefaultSeconds}
                       submitLabel="Guardar cambios"
                       busy={busy}
                       onCancel={() => setEditingQuestionId(null)}

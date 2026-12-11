@@ -89,6 +89,8 @@ export interface TriviaModuleState {
   questionStartedAt: number | null;
   /** Alias of server-side question open timestamp for speed scoring */
   questionOpenedAt?: number | null;
+  /** Global default countdown seconds (5..120) synced with DynamoDB */
+  triviaDefaultSeconds?: number;
   durationSec: number;
   questions: TriviaQuestion[];
   /** Question IDs already launched in the current session (cleared only on RESET_TRIVIA) */
@@ -325,6 +327,7 @@ export interface GameMetadataItem {
   winners: Record<string, WinnerEntry>;
   qrVisible?: boolean;
   projectorFocusMode?: boolean;
+  projectorQrExpanded?: boolean;
   activeModule?: ActiveModule;
   modules?: PartyModulesState;
   createdAt: number;
@@ -432,6 +435,7 @@ export interface GameStateResponse {
     winners: Record<string, WinnerEntry>;
     qrVisible: boolean;
     projectorFocusMode: boolean;
+    projectorQrExpanded: boolean;
     activeModule: ActiveModule;
     modules: PartyModulesState;
     createdAt: number;
