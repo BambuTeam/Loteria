@@ -30,7 +30,7 @@ export function compareTriviaScores(
 
 export function formatTriviaTimeSec(totalMs?: number | null): string {
   const safeMs = Math.max(0, Number(totalMs) || 0);
-  return `${(safeMs / 1000).toFixed(1)}s`;
+  return `${(safeMs / 1000).toFixed(2)}s`;
 }
 
 const LEGACY_V1_DEFAULT_IDS = [

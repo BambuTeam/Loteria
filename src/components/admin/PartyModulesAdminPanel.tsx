@@ -18,6 +18,7 @@ import {
   HelpCircle,
   History,
   Loader2,
+  Lock,
   Music,
   Pencil,
   Play,
@@ -357,6 +358,24 @@ function TriviaAdminSection({
   const currentAnswers = currentQ
     ? Object.values(trivia.answersByQuestion[currentQ.id] ?? {})
     : [];
+  const playedSet = useMemo(
+    () => new Set(trivia.playedQuestionIds ?? []),
+    [trivia.playedQuestionIds]
+  );
+  const isCurrentPlayed = Boolean(currentQ && playedSet.has(currentQ.id));
+  const isStartLocked =
+    isCurrentPlayed &&
+    (trivia.status === "IDLE" ||
+      trivia.status === "REVEAL" ||
+      trivia.status === "LEADERBOARD");
+  const unplayedCount = useMemo(
+    () => trivia.questions.filter((q) => !playedSet.has(q.id)).length,
+    [trivia.questions, playedSet]
+  );
+  const allQuestionsPlayed =
+    trivia.questions.length > 0 && unplayedCount === 0;
+  const allDoneAndRevealed =
+    allQuestionsPlayed && trivia.status !== "QUESTION";
 
   const [durationSec, setDurationSec] = useState(
     currentQ?.timeLimitSec ?? trivia.durationSec ?? 20
@@ -484,9 +503,14 @@ function TriviaAdminSection({
               </h2>
               <p className="text-xs tabular-nums text-slate-500">
                 Pregunta {trivia.currentQuestionIndex + 1} de{" "}
-                {trivia.questions.length} · Estado:{" "}
+                {trivia.questions.length} · Proyectadas:{" "}
+                <span className="font-semibold text-emerald-700">
+                  {trivia.questions.length - unplayedCount}/
+                  {trivia.questions.length}
+                </span>{" "}
+                · Estado:{" "}
                 <span className="font-semibold text-[#022C70]">
-                  {trivia.status}
+                  {trivia.triviaPodiumRevealed ? "PODIO FINAL" : trivia.status}
                 </span>
               </p>
             </div>
@@ -546,7 +570,12 @@ function TriviaAdminSection({
               <div className="flex items-center gap-2">
                 {currentQ.isBonus && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37] bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.1em] text-amber-800">
-                    ★ BONUS
+                    ★ BONUS · 2× PUNTOS
+                  </span>
+                )}
+                {isCurrentPlayed && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                    ✓ Proyectada
                   </span>
                 )}
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-600">
@@ -603,11 +632,56 @@ function TriviaAdminSection({
               })}
             </div>
 
+            {/* Banner when all questions have been played and last one revealed */}
+            {allDoneAndRevealed && (
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#D4AF37]/80 bg-gradient-to-r from-amber-50 via-emerald-50/70 to-amber-50 px-4 py-3.5">
+                <div>
+                  <p className="font-display text-sm font-extrabold text-slate-900">
+                    ✅ Todas las preguntas han sido proyectadas
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Proyecta el Podio Final Olímpico (Top 3) con desempate
+                    exacto por velocidad en /proyector y celulares.
+                  </p>
+                </div>
+                {trivia.triviaPodiumRevealed ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "TRIVIA_ACTION",
+                        subAction: "HIDE_TRIVIA_PODIUM",
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl border-2 border-[#022C70] bg-white px-4 py-2 font-display text-xs font-extrabold text-[#022C70] shadow-soft transition hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    ↩ Volver a Preguntas
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "TRIVIA_ACTION",
+                        subAction: "SHOW_TRIVIA_PODIUM",
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 px-5 py-2.5 font-display text-xs font-extrabold text-white shadow-soft transition hover:brightness-105 disabled:opacity-50"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    🏆 Proyectar Podio Final (Top 3)
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Stage Flow Buttons */}
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || isStartLocked}
                 onClick={() =>
                   onAdminAction({
                     action: "TRIVIA_ACTION",
@@ -616,10 +690,29 @@ function TriviaAdminSection({
                     durationSec,
                   })
                 }
-                className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-2.5 font-display text-xs font-bold text-white transition hover:bg-[#022C70] disabled:opacity-50"
+                title={
+                  isStartLocked
+                    ? "Esta pregunta ya fue proyectada. Usa 'Reiniciar puntajes' para jugarla de nuevo."
+                    : "Lanzar esta pregunta en vivo ahora"
+                }
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl px-4 py-2.5 font-display text-xs font-bold transition disabled:cursor-not-allowed",
+                  isStartLocked
+                    ? "border border-slate-200 bg-slate-100 text-slate-500"
+                    : "bg-[#1D4ED8] text-white hover:bg-[#022C70] disabled:opacity-50"
+                )}
               >
-                <Play className="h-3.5 w-3.5" />
-                Iniciar Pregunta
+                {isStartLocked ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5" />
+                    🔒 Ya proyectada
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    Iniciar Pregunta
+                  </>
+                )}
               </button>
 
               <button
@@ -652,20 +745,54 @@ function TriviaAdminSection({
                 Ver Tabla de Posiciones
               </button>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  onAdminAction({
-                    action: "TRIVIA_ACTION",
-                    subAction: "NEXT_QUESTION",
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-display text-xs font-bold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Siguiente Pregunta
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              {!allDoneAndRevealed && (
+                <button
+                  type="button"
+                  disabled={busy || unplayedCount === 0}
+                  onClick={() =>
+                    onAdminAction({
+                      action: "TRIVIA_ACTION",
+                      subAction: "NEXT_QUESTION",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 font-display text-xs font-bold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-45"
+                >
+                  Siguiente Pregunta
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              {!allDoneAndRevealed &&
+                (trivia.triviaPodiumRevealed ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "TRIVIA_ACTION",
+                        subAction: "HIDE_TRIVIA_PODIUM",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#022C70] bg-white px-4 py-2.5 font-display text-xs font-extrabold text-[#022C70] transition hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    ↩ Ocultar Podio Final
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || topScores.length === 0}
+                    onClick={() =>
+                      onAdminAction({
+                        action: "TRIVIA_ACTION",
+                        subAction: "SHOW_TRIVIA_PODIUM",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 px-4 py-2.5 font-display text-xs font-extrabold text-white shadow-soft transition hover:brightness-105 disabled:opacity-45"
+                  >
+                    <Trophy className="h-3.5 w-3.5" />
+                    🏆 Proyectar Podio Final (Top 3)
+                  </button>
+                ))}
             </div>
           </div>
         )}
@@ -815,6 +942,7 @@ function TriviaAdminSection({
         <ul className="mt-4 space-y-2">
           {trivia.questions.map((q, idx) => {
             const isActive = idx === trivia.currentQuestionIndex;
+            const isPlayed = playedSet.has(q.id);
             const isEditing = editingQuestionId === q.id;
             const isConfirmingDelete = confirmDeleteId === q.id;
             const isDragTarget =
@@ -850,8 +978,10 @@ function TriviaAdminSection({
                   isDragTarget
                     ? "border-[#1D4ED8] bg-blue-50/70 ring-2 ring-[#1D4ED8]/25"
                     : isActive
-                      ? "border-blue-200 bg-blue-50/45"
-                      : "border-slate-200/80 bg-[#F8FAFC]/60 hover:border-slate-300/80 hover:bg-white"
+                      ? "border-[#1D4ED8] bg-blue-50/55 ring-1 ring-[#1D4ED8]/20"
+                      : isPlayed
+                        ? "border-emerald-200/80 bg-emerald-50/30"
+                        : "border-slate-200/80 bg-[#F8FAFC]/60 hover:border-slate-300/80 hover:bg-white"
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -881,16 +1011,23 @@ function TriviaAdminSection({
                           "flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums",
                           isActive
                             ? "bg-[#1D4ED8] text-white"
-                            : "bg-white border border-slate-200 text-slate-600"
+                            : isPlayed
+                              ? "bg-emerald-600 text-white"
+                              : "border border-slate-200 bg-white text-slate-600"
                         )}
                       >
-                        {idx + 1}
+                        {isPlayed ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isPlayed && (
+                            <span className="shrink-0 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                              ✓ Proyectada
+                            </span>
+                          )}
                           {q.isBonus && (
                             <span className="shrink-0 rounded-md border border-[#D4AF37]/80 bg-amber-50 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-amber-800">
-                              ★ BONUS
+                              ★ BONUS 2×
                             </span>
                           )}
                           <p className="truncate text-sm font-semibold text-slate-900">
@@ -912,11 +1049,11 @@ function TriviaAdminSection({
                     </button>
                   </div>
 
-                  {/* Row Action Controls: Launch, Reorder Up/Down, Edit, Delete */}
+                  {/* Row Action Controls: Launch (locked if played), Reorder Up/Down, Edit, Delete */}
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || isPlayed}
                       onClick={() =>
                         onAdminAction({
                           action: "TRIVIA_ACTION",
@@ -925,10 +1062,23 @@ function TriviaAdminSection({
                           durationSec: q.timeLimitSec ?? durationSec,
                         })
                       }
-                      title="Iniciar esta pregunta en vivo ahora"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#1D4ED8] transition hover:bg-[#1D4ED8] hover:text-white disabled:opacity-40"
+                      title={
+                        isPlayed
+                          ? "Ya proyectada (reinicia puntajes para volver a lanzarla)"
+                          : "Iniciar esta pregunta en vivo ahora"
+                      }
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg border transition disabled:cursor-not-allowed",
+                        isPlayed
+                          ? "border-slate-200 bg-slate-100 text-slate-400"
+                          : "border-blue-200 bg-blue-50 text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white disabled:opacity-40"
+                      )}
                     >
-                      <Play className="h-3.5 w-3.5" />
+                      {isPlayed ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )}
                     </button>
 
                     <button

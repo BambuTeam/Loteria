@@ -91,6 +91,11 @@ export interface TriviaModuleState {
   questionOpenedAt?: number | null;
   durationSec: number;
   questions: TriviaQuestion[];
+  /** Question IDs already launched in the current session (cleared only on RESET_TRIVIA) */
+  playedQuestionIds: string[];
+  /** True when the Final Olympic Podium (Top 3) is projected on /proyector & phones */
+  triviaPodiumRevealed: boolean;
+  triviaPodiumRevealedAtMs?: number | null;
   /** Tracks default question bank version so legacy unmodified banks auto-upgrade */
   bankVersion?: number;
   /** True once an admin edits, adds, deletes, or reorders questions */

@@ -438,6 +438,7 @@ function TriviaPlayerControl({
     : null;
   const myScore = trivia.scores[session.playerId];
   const [optimisticOption, setOptimisticOption] = useState<number | null>(null);
+  const celebratedTriviaPodiumRef = useRef<number | null>(null);
   const effectiveDurationSec =
     trivia.durationSec || question?.timeLimitSec || 20;
   const [remainingSec, setRemainingSec] = useState(effectiveDurationSec);
@@ -467,26 +468,79 @@ function TriviaPlayerControl({
     return idx >= 0 ? idx + 1 : null;
   }, [trivia.scores, session.playerId]);
 
-  if (trivia.status === "LEADERBOARD") {
+  useEffect(() => {
+    if (
+      trivia.triviaPodiumRevealed &&
+      trivia.triviaPodiumRevealedAtMs &&
+      celebratedTriviaPodiumRef.current !== trivia.triviaPodiumRevealedAtMs
+    ) {
+      celebratedTriviaPodiumRef.current = trivia.triviaPodiumRevealedAtMs;
+      if (myRank !== null && myRank <= 3) {
+        fireWinnerConfetti("mobile");
+        playWinnerFanfare(true);
+        triggerHaptic([70, 40, 120]);
+      }
+    }
+  }, [trivia.triviaPodiumRevealed, trivia.triviaPodiumRevealedAtMs, myRank]);
+
+  if (trivia.triviaPodiumRevealed || trivia.status === "LEADERBOARD") {
+    const isFinalPodium = Boolean(trivia.triviaPodiumRevealed);
+    const pointsFormatted = (myScore?.points ?? 0).toLocaleString("es-GT");
+    const timeFormatted = formatTriviaTimeSec(myScore?.totalCorrectTimeMs);
+    const medal =
+      myRank === 1 ? "👑" : myRank === 2 ? "🥈" : myRank === 3 ? "🥉" : null;
+
     return (
-      <div className="rounded-3xl border border-[#D4AF37]/50 bg-white p-7 text-center shadow-card">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#022C70] text-[#F3D57C]">
-          <Trophy className="h-7 w-7" />
+      <div
+        className={cn(
+          "rounded-3xl border-2 bg-white p-7 text-center shadow-card",
+          isFinalPodium && myRank === 1
+            ? "border-[#D4AF37] bg-gradient-to-b from-amber-50/70 to-white"
+            : isFinalPodium && myRank !== null && myRank <= 3
+              ? "border-emerald-300 bg-gradient-to-b from-emerald-50/50 to-white"
+              : "border-[#D4AF37]/50"
+        )}
+      >
+        {medal && isFinalPodium ? (
+          <div className="text-5xl leading-none" aria-hidden="true">
+            {medal}
+          </div>
+        ) : (
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#022C70] text-[#F3D57C]">
+            <Trophy className="h-7 w-7" />
+          </div>
+        )}
+        <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
+          {isFinalPodium ? "Podio Final · Trivia" : "Tabla de Posiciones"}
+        </p>
+
+        {isFinalPodium && myRank ? (
+          <h2 className="mt-2 font-display text-2xl font-black leading-snug tracking-[-0.02em] text-slate-900">
+            ¡Terminaste en el puesto #{myRank} con {pointsFormatted} pts en{" "}
+            {timeFormatted}!
+          </h2>
+        ) : (
+          <h2 className="mt-1 font-display text-3xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900">
+            {pointsFormatted} pts
+          </h2>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700 tabular-nums">
+            ✅ {myScore?.correctCount ?? 0}/{trivia.questions.length} aciertos
+          </span>
+          {(myScore?.correctCount ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 font-mono text-xs font-bold tabular-nums text-emerald-700">
+              <Clock className="h-3 w-3" />⚡ {timeFormatted}
+            </span>
+          )}
         </div>
-        <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-          Tabla de Posiciones
-        </p>
-        <h2 className="mt-1 font-display text-3xl font-extrabold tabular-nums tracking-[-0.03em] text-slate-900">
-          {(myScore?.points ?? 0).toLocaleString("es-GT")} pts
-        </h2>
-        <p className="mt-1.5 text-sm text-slate-500">
-          {myRank ? `Vas en el lugar #${myRank}` : "Participa en la siguiente pregunta"} ·{" "}
-          {myScore?.correctCount ?? 0}/{trivia.questions.length} aciertos
-        </p>
-        {(myScore?.correctCount ?? 0) > 0 && (
-          <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
-            <Clock className="h-3 w-3" />
-            Tiempo acumulado: {formatTriviaTimeSec(myScore?.totalCorrectTimeMs)}
+
+        {!isFinalPodium && (
+          <p className="mt-2 text-xs text-slate-500">
+            {myRank
+              ? `Vas en el lugar #${myRank}`
+              : "Participa en la siguiente pregunta"}
           </p>
         )}
       </div>

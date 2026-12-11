@@ -74,6 +74,7 @@ export function ProjectorPartyStage({
       <TriviaProjectorView
         modules={modules}
         playersCount={players.length}
+        soundEnabled={soundEnabled}
         isExpanded={isExpanded}
       />
     );
@@ -106,15 +107,34 @@ export function ProjectorPartyStage({
 function TriviaProjectorView({
   modules,
   playersCount,
+  soundEnabled,
   isExpanded,
 }: {
   modules: PartyModulesState;
   playersCount: number;
+  soundEnabled: boolean;
   isExpanded: boolean;
 }) {
   const { trivia } = modules;
   const question = trivia.questions[trivia.currentQuestionIndex] ?? null;
   const [remainingMs, setRemainingMs] = useState(trivia.durationSec * 1000);
+  const celebratedTriviaPodiumRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (
+      trivia.triviaPodiumRevealed &&
+      trivia.triviaPodiumRevealedAtMs &&
+      celebratedTriviaPodiumRef.current !== trivia.triviaPodiumRevealedAtMs
+    ) {
+      celebratedTriviaPodiumRef.current = trivia.triviaPodiumRevealedAtMs;
+      fireWinnerConfetti("projector");
+      if (soundEnabled) playWinnerFanfare(true);
+    }
+  }, [
+    trivia.triviaPodiumRevealed,
+    trivia.triviaPodiumRevealedAtMs,
+    soundEnabled,
+  ]);
 
   useEffect(() => {
     if (trivia.status !== "QUESTION" || !trivia.questionStartedAt) {
@@ -146,6 +166,213 @@ function TriviaProjectorView({
   const durationMs = Math.max(5000, trivia.durationSec * 1000);
   const progressPct = Math.max(0, Math.min(100, (remainingMs / durationMs) * 100));
   const secondsLeft = Math.ceil(remainingMs / 1000);
+
+  if (trivia.triviaPodiumRevealed) {
+    const first = top5[0] ?? null;
+    const second = top5[1] ?? null;
+    const third = top5[2] ?? null;
+    const honorable = top5.slice(3, 5);
+    const olympicCols = [
+      { entry: second, place: 2 as const },
+      { entry: first, place: 1 as const },
+      { entry: third, place: 3 as const },
+    ];
+    const totalQ = trivia.questions.length;
+
+    return (
+      <motion.div
+        key={`trivia-podium-${trivia.triviaPodiumRevealedAtMs ?? "live"}`}
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        className={cn(
+          "relative z-10 mx-auto flex h-full w-full flex-col items-center justify-between gap-3 py-1",
+          isExpanded ? "max-w-[1500px]" : "max-w-5xl"
+        )}
+      >
+        <div className="shrink-0 text-center">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#D4AF37]/70 bg-amber-50/90 px-4 py-1 text-xs font-extrabold uppercase tracking-[0.16em] text-[#022C70]">
+            <Trophy className="h-4 w-4 text-[#D4AF37]" />
+            Trivia Corporativa · Ganadores Oficiales
+          </span>
+          <h1 className="mt-1.5 font-display text-3xl font-black tracking-[-0.03em] text-slate-900 sm:text-4xl xl:text-5xl">
+            🏆 Podio Final · Top 3
+          </h1>
+        </div>
+
+        {top5.length === 0 ? (
+          <div className="flex flex-1 items-center justify-center">
+            <p className="text-lg font-medium text-slate-400">
+              Aún no hay puntajes registrados para el podio.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Olympic Top 3 Columns: 2nd Left, 1st Elevated Center, 3rd Right */}
+            <div className="grid min-h-0 w-full flex-1 grid-cols-3 items-end gap-3 sm:gap-5 xl:gap-6">
+              {olympicCols.map(({ entry, place }) => {
+                if (!entry) return <div key={place} />;
+                const isFirst = place === 1;
+                const isSecond = place === 2;
+                const medalLabel = isFirst
+                  ? "🥇 1ER LUGAR"
+                  : isSecond
+                    ? "🥈 2DO LUGAR"
+                    : "🥉 3ER LUGAR";
+
+                return (
+                  <motion.div
+                    key={`trv-pod-${place}-${entry.playerId}`}
+                    initial={{ opacity: 0, y: 36, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      delay: isFirst ? 0.2 : isSecond ? 0.08 : 0.32,
+                      type: "spring",
+                      stiffness: 240,
+                      damping: 22,
+                    }}
+                    className={cn(
+                      "flex flex-col justify-between overflow-hidden rounded-3xl border-2 bg-white shadow-card",
+                      isFirst
+                        ? "h-full max-h-[96%] border-[#D4AF37] bg-gradient-to-b from-amber-50/80 via-white to-white ring-4 ring-[#D4AF37]/20"
+                        : isSecond
+                          ? "h-[86%] border-slate-300 bg-gradient-to-b from-slate-50/90 via-white to-white"
+                          : "h-[78%] border-amber-200/80 bg-gradient-to-b from-orange-50/50 via-white to-white"
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "w-full shrink-0",
+                        isFirst
+                          ? "h-3 bg-gradient-to-r from-[#022C70] via-[#D4AF37] to-[#C8102E]"
+                          : isSecond
+                            ? "h-2 bg-[#1D4ED8]"
+                            : "h-2 bg-amber-500"
+                      )}
+                    />
+
+                    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-4 py-4 text-center sm:px-6">
+                      {isFirst && (
+                        <motion.span
+                          animate={{ y: [0, -5, 0], rotate: [-4, 4, -4] }}
+                          transition={{
+                            duration: 2.3,
+                            repeat: Infinity,
+                            ease: "easeInOut",
+                          }}
+                          className="text-4xl leading-none xl:text-5xl"
+                          aria-hidden="true"
+                        >
+                          👑
+                        </motion.span>
+                      )}
+
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-3.5 py-1 font-display text-xs font-black uppercase tracking-[0.12em] xl:text-sm",
+                          isFirst
+                            ? "bg-[#D4AF37]/25 text-[#92400E]"
+                            : isSecond
+                              ? "bg-slate-200/80 text-slate-700"
+                              : "bg-amber-100/80 text-amber-900"
+                        )}
+                      >
+                        {medalLabel}
+                      </span>
+
+                      <div className="w-full">
+                        <h2
+                          className={cn(
+                            "break-words font-display font-black leading-tight tracking-[-0.02em] text-slate-900",
+                            isFirst
+                              ? "text-2xl sm:text-3xl xl:text-4xl"
+                              : "text-xl sm:text-2xl xl:text-3xl"
+                          )}
+                        >
+                          {entry.playerName}
+                        </h2>
+                        {entry.department && entry.department !== "General" && (
+                          <p className="mt-1 text-xs font-semibold text-slate-500 sm:text-sm">
+                            {entry.department}
+                          </p>
+                        )}
+                      </div>
+
+                      <p
+                        className={cn(
+                          "font-display font-black tabular-nums tracking-[-0.03em] text-[#022C70]",
+                          isFirst
+                            ? "text-4xl sm:text-5xl xl:text-6xl"
+                            : "text-3xl sm:text-4xl xl:text-5xl"
+                        )}
+                      >
+                        {entry.points.toLocaleString("es-GT")}{" "}
+                        <span className="text-base font-bold text-slate-400 xl:text-lg">
+                          pts
+                        </span>
+                      </p>
+
+                      {/* Precision & Speed Transparency Badge */}
+                      <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-1.5 font-mono text-xs font-extrabold tabular-nums text-emerald-900 sm:text-sm">
+                        <span>
+                          ✅ {entry.correctCount}/{totalQ}
+                        </span>
+                        <span className="text-emerald-300">·</span>
+                        <span>
+                          ⚡ {formatTriviaTimeSec(entry.totalCorrectTimeMs)}
+                        </span>
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+
+            {/* 4th & 5th Place Honorable Mention Strip */}
+            {honorable.length > 0 && (
+              <div className="grid w-full shrink-0 grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {honorable.map((entry, idx) => {
+                  const placeNum = idx + 4;
+                  return (
+                    <div
+                      key={entry.playerId}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-[#F8FAFC] px-4 py-2.5 shadow-2xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-200/90 font-display text-xs font-extrabold text-slate-700">
+                          {placeNum}°
+                        </span>
+                        <div className="min-w-0 text-left">
+                          <p className="truncate font-display text-base font-bold text-slate-900">
+                            {entry.playerName}
+                          </p>
+                          <p className="text-xs font-medium text-slate-500">
+                            {entry.department && entry.department !== "General"
+                              ? `${entry.department} · `
+                              : ""}
+                            ✅ {entry.correctCount}/{totalQ} · ⚡{" "}
+                            <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                              {formatTriviaTimeSec(entry.totalCorrectTimeMs)}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-display text-xl font-extrabold tabular-nums text-[#022C70]">
+                        {entry.points.toLocaleString("es-GT")}{" "}
+                        <span className="text-xs font-semibold text-slate-400">
+                          pts
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </motion.div>
+    );
+  }
 
   if (trivia.status === "LEADERBOARD") {
     return (
@@ -276,7 +503,7 @@ function TriviaProjectorView({
           Trivia Corporativa Lista
         </h1>
         <p className="mt-3 text-lg text-slate-500 xl:text-xl">
-          Prepara tu celular. Responde rápido para ganar hasta 1,500 puntos por pregunta.
+          Prepara tu celular. Responde rápido para ganar hasta 2,000 pts por pregunta (¡4,000 pts en Bonus!).
         </p>
       </motion.div>
     );
@@ -300,7 +527,7 @@ function TriviaProjectorView({
           <div className="flex flex-wrap items-center gap-2">
             {question.isBonus && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37] bg-amber-50 px-3.5 py-1 text-xs font-extrabold uppercase tracking-[0.14em] text-amber-800 shadow-sm">
-                ★ PREGUNTA BONUS
+                ★ PREGUNTA BONUS · 2× PUNTOS
               </span>
             )}
             <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">

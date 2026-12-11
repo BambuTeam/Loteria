@@ -358,6 +358,8 @@ export type TriviaAdminSubAction =
   | "START_QUESTION"
   | "REVEAL_ANSWER"
   | "SHOW_LEADERBOARD"
+  | "SHOW_TRIVIA_PODIUM"
+  | "HIDE_TRIVIA_PODIUM"
   | "NEXT_QUESTION"
   | "ADD_QUESTION"
   | "UPDATE_QUESTION"
@@ -391,7 +393,10 @@ export async function runTriviaAdminAction(params: {
 }): Promise<GameStateResponse> {
   const { cleanId, pk, meta } = await loadMetadataAndPlayers(params.gameId);
   const modules = normalizePartyModules(meta.modules);
-  const trivia = { ...modules.trivia };
+  const trivia = {
+    ...modules.trivia,
+    playedQuestionIds: [...(modules.trivia.playedQuestionIds ?? [])],
+  };
   const now = Date.now();
 
   switch (params.subAction) {
@@ -411,6 +416,7 @@ export async function runTriviaAdminAction(params: {
       trivia.status = "IDLE";
       trivia.questionStartedAt = null;
       trivia.questionOpenedAt = null;
+      trivia.triviaPodiumRevealed = false;
       trivia.durationSec = sanitizeTimeLimitSec(
         targetQ?.timeLimitSec ?? trivia.durationSec
       );
@@ -428,6 +434,12 @@ export async function runTriviaAdminAction(params: {
       const targetQ = trivia.questions[idx];
       if (!targetQ) throw new Error("No hay preguntas configuradas en Trivia.");
 
+      if (trivia.playedQuestionIds.includes(targetQ.id)) {
+        throw new Error(
+          "Esta pregunta ya fue proyectada. Presiona 'Reiniciar puntajes' si deseas volver a jugar la Trivia desde cero."
+        );
+      }
+
       const nextAnswers = { ...trivia.answersByQuestion };
       delete nextAnswers[targetQ.id];
 
@@ -435,6 +447,8 @@ export async function runTriviaAdminAction(params: {
       trivia.status = "QUESTION";
       trivia.questionStartedAt = now;
       trivia.questionOpenedAt = now;
+      trivia.triviaPodiumRevealed = false;
+      trivia.playedQuestionIds = [...trivia.playedQuestionIds, targetQ.id];
       if (
         typeof params.durationSec === "number" &&
         params.durationSec >= 5 &&
@@ -452,27 +466,62 @@ export async function runTriviaAdminAction(params: {
 
     case "REVEAL_ANSWER": {
       trivia.status = "REVEAL";
+      trivia.triviaPodiumRevealed = false;
       break;
     }
 
     case "SHOW_LEADERBOARD": {
       trivia.status = "LEADERBOARD";
+      trivia.triviaPodiumRevealed = false;
+      break;
+    }
+
+    case "SHOW_TRIVIA_PODIUM": {
+      trivia.status = "LEADERBOARD";
+      trivia.triviaPodiumRevealed = true;
+      trivia.triviaPodiumRevealedAtMs = now;
+      break;
+    }
+
+    case "HIDE_TRIVIA_PODIUM": {
+      trivia.triviaPodiumRevealed = false;
+      trivia.status = "IDLE";
       break;
     }
 
     case "NEXT_QUESTION": {
-      const nextIdx =
-        trivia.currentQuestionIndex + 1 < trivia.questions.length
-          ? trivia.currentQuestionIndex + 1
-          : 0;
-      const nextQ = trivia.questions[nextIdx];
-      trivia.currentQuestionIndex = nextIdx;
-      trivia.status = "IDLE";
-      trivia.questionStartedAt = null;
-      trivia.questionOpenedAt = null;
-      trivia.durationSec = sanitizeTimeLimitSec(
-        nextQ?.timeLimitSec ?? trivia.durationSec
-      );
+      const playedSet = new Set(trivia.playedQuestionIds);
+      const total = trivia.questions.length;
+      let nextIdx = -1;
+
+      // Prefer the next unplayed question after currentQuestionIndex
+      for (let i = trivia.currentQuestionIndex + 1; i < total; i++) {
+        if (!playedSet.has(trivia.questions[i].id)) {
+          nextIdx = i;
+          break;
+        }
+      }
+      // If none after, wrap around to find any earlier skipped unplayed question
+      if (nextIdx === -1) {
+        for (let i = 0; i < trivia.currentQuestionIndex; i++) {
+          if (!playedSet.has(trivia.questions[i].id)) {
+            nextIdx = i;
+            break;
+          }
+        }
+      }
+
+      if (nextIdx >= 0) {
+        const nextQ = trivia.questions[nextIdx];
+        trivia.currentQuestionIndex = nextIdx;
+        trivia.status = "IDLE";
+        trivia.questionStartedAt = null;
+        trivia.questionOpenedAt = null;
+        trivia.triviaPodiumRevealed = false;
+        trivia.durationSec = sanitizeTimeLimitSec(
+          nextQ?.timeLimitSec ?? trivia.durationSec
+        );
+      }
       break;
     }
 
@@ -544,6 +593,9 @@ export async function runTriviaAdminAction(params: {
       const nextAnswers = { ...trivia.answersByQuestion };
       delete nextAnswers[params.questionId];
       trivia.answersByQuestion = nextAnswers;
+      trivia.playedQuestionIds = trivia.playedQuestionIds.filter(
+        (id) => id !== params.questionId
+      );
       trivia.questions = nextQuestions;
 
       const preservedIdx = currentActiveId
@@ -657,6 +709,9 @@ export async function runTriviaAdminAction(params: {
       trivia.questionStartedAt = null;
       trivia.questionOpenedAt = null;
       trivia.durationSec = DEFAULT_TRIVIA_TIME_LIMIT_SEC;
+      trivia.playedQuestionIds = [];
+      trivia.triviaPodiumRevealed = false;
+      trivia.triviaPodiumRevealedAtMs = null;
       trivia.answersByQuestion = {};
       trivia.questionsCustomized = false;
       trivia.bankVersion = TRIVIA_BANK_VERSION;
@@ -671,6 +726,9 @@ export async function runTriviaAdminAction(params: {
       trivia.durationSec = sanitizeTimeLimitSec(
         trivia.questions[0]?.timeLimitSec ?? DEFAULT_TRIVIA_TIME_LIMIT_SEC
       );
+      trivia.playedQuestionIds = [];
+      trivia.triviaPodiumRevealed = false;
+      trivia.triviaPodiumRevealedAtMs = null;
       trivia.answersByQuestion = {};
       trivia.scores = {};
       break;
@@ -725,7 +783,7 @@ export async function submitTriviaAnswer(params: {
     trivia.durationSec || question.timeLimitSec || DEFAULT_TRIVIA_TIME_LIMIT_SEC
   );
   const durationMs = Math.max(5000, timeLimitSec * 1000);
-  const responseTimeMs = Math.max(0, now - openedAt);
+  const responseTimeMs = Math.max(50, now - openedAt);
 
   // Small 2.5s grace window for mobile network latency
   if (responseTimeMs > durationMs + 2500) {
@@ -734,9 +792,14 @@ export async function submitTriviaAnswer(params: {
 
   const isCorrect = optIdx === question.correctIndex;
   const speedBonus = isCorrect
-    ? Math.round(500 * Math.max(0, 1 - responseTimeMs / durationMs))
+    ? Math.round(1000 * Math.max(0, 1 - responseTimeMs / durationMs))
     : 0;
-  const pointsAwarded = isCorrect ? 1000 + speedBonus : 0;
+  const baseWithSpeed = isCorrect ? 1000 + speedBonus : 0;
+  const pointsAwarded = isCorrect
+    ? question.isBonus
+      ? baseWithSpeed * 2
+      : baseWithSpeed
+    : 0;
 
   const answer: TriviaPlayerAnswer = {
     playerId: player.playerId,

@@ -132,6 +132,9 @@ export function createDefaultPartyModules(): PartyModulesState {
       questionOpenedAt: null,
       durationSec: DEFAULT_TRIVIA_TIME_LIMIT_SEC,
       questions: cloneDefaultTriviaQuestions(),
+      playedQuestionIds: [],
+      triviaPodiumRevealed: false,
+      triviaPodiumRevealedAtMs: null,
       bankVersion: TRIVIA_BANK_VERSION,
       questionsCustomized: false,
       answersByQuestion: {},
@@ -264,6 +267,11 @@ export function normalizePartyModules(
         rawTrivia?.questionOpenedAt ?? rawTrivia?.questionStartedAt ?? null,
       currentQuestionIndex: clampedTriviaIndex,
       questions: normalizedTriviaQuestions,
+      playedQuestionIds: Array.isArray(rawTrivia?.playedQuestionIds)
+        ? Array.from(new Set(rawTrivia.playedQuestionIds.map(String)))
+        : [],
+      triviaPodiumRevealed: Boolean(rawTrivia?.triviaPodiumRevealed),
+      triviaPodiumRevealedAtMs: rawTrivia?.triviaPodiumRevealedAtMs ?? null,
       bankVersion: shouldUpgradeLegacyTrivia
         ? TRIVIA_BANK_VERSION
         : rawTrivia?.bankVersion ?? TRIVIA_BANK_VERSION,
